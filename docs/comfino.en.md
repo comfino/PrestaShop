@@ -48,7 +48,7 @@ Configuration parameter fields:
 **PAYMENT SETTINGS**
 
 * **Production environment API key** — a unique access key that allows the module to communicate with the ComfinoPay API (you will receive it from a ComfinoPay representative)
-* **Payment text** — text displayed on the list of payment methods (default `"(Raty | Kup Teraz, Zapłać Póżniej | Finansowanie dla Firm)"`)
+* **Payment text** — text displayed on the list of payment methods (default `"ComfinoPay"`)
 * **Minimal amount in cart** — the value of the cart from which ComfinoPay payment is available (default: 30 PLN)
 * **Use order reference as external ID** — Use customer-visible order reference instead of numeric order ID for ComfinoPay API integration. New orders only.
 

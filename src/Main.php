@@ -518,6 +518,7 @@ final class Main
             'directRedirect' => (bool) ConfigManager::getConfigurationValue('COMFINO_PAYWALL_DIRECT_REDIRECT'),
             'selectionUrl' => ApiService::getControllerUrl('selection'),
             'selectionToken' => \Tools::getToken(false),
+            'authTokenUrl' => ApiService::getControllerUrl('paywalltoken'),
             'scriptNonce' => self::getScriptNonce(),
         ];
 

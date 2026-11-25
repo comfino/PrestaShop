@@ -72,6 +72,7 @@ class Comfino extends PaymentModule
             'error',
             'payment',
             'paywallitemdetails',
+            'paywalltoken',
             'selection',
             'transactionstatus',
             'widgetsession',

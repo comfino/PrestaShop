@@ -48,7 +48,7 @@ Pola parametrów konfiguracyjnych:
 **USTAWIENIA PŁATNOŚCI**
 
 * **Klucz API środowiska produkcyjnego** — unikalny klucz dostępowy umożliwiający komunikację modułu z API ComfinoPay (otrzymasz go od przedstawiciela ComfinoPay)
-* **Tekst płatności** — tekst wyświetlany na liście metod płatności (domyślnie `"(Raty | Kup Teraz, Zapłać Później | Finansowanie dla Firm)"`)
+* **Tekst płatności** — tekst wyświetlany na liście metod płatności (domyślnie `"ComfinoPay"`)
 * **Minimalna kwota w koszyku** — wartość koszyka, od której dostępna jest płatność ComfinoPay (domyślnie: 30 zł)
 * **Użyj numeru zamówienia jako zewnętrznego ID** — Używaj numeru zamówienia widocznego dla klienta zamiast numerycznego ID zamówienia w komunikacji z API ComfinoPay. Dotyczy tylko nowych zamówień.
 
