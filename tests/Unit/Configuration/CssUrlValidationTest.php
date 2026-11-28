@@ -32,7 +32,8 @@ use Comfino\Tests\TestState;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The remote write path rejects the same CSS URLs the admin form rejects, for all three options.
+ * The remote write path rejects the same CSS URLs the admin form rejects, for all three options. The admin form also
+ * requires a host of the shop itself.
  */
 class CssUrlValidationTest extends TestCase
 {
@@ -95,5 +96,52 @@ class CssUrlValidationTest extends TestCase
 
             $this->assertSame('https://new.example.com/b.css', \Configuration::get($option), $option);
         }
+    }
+
+    /**
+     * @dataProvider shopCssUrlProvider
+     */
+    public function testBackOfficeCssUrl($url, $allowHttp, $problem)
+    {
+        $this->assertSame(
+            $problem,
+            RemoteValueValidator::getShopCssUrlProblem($url, ['myshop.pl', 'myshop.pl:443', 'media.myshop.pl'], $allowHttp)
+        );
+    }
+
+    public function shopCssUrlProvider()
+    {
+        return [
+            'empty' => ['', false, null],
+            'shop domain' => ['https://myshop.pl/themes/a.css', false, null],
+            'host in upper case' => ['https://MYSHOP.PL/a.css', false, null],
+            'shop domain with port' => ['https://myshop.pl:8443/a.css', false, null],
+            'media server' => ['https://media.myshop.pl/a.css', false, null],
+            'shop domain only in the path' => ['https://evil.example/myshop.pl.css', false, RemoteValueValidator::CSS_URL_FOREIGN_HOST],
+            'shop domain as a prefix of a foreign host' => ['https://myshop.pl.evil.example/a.css', false, RemoteValueValidator::CSS_URL_FOREIGN_HOST],
+            'shop domain in the user part' => ['https://myshop.pl@evil.example/a.css', false, RemoteValueValidator::CSS_URL_FOREIGN_HOST],
+            'subdomain that is not a media server' => ['https://cdn.myshop.pl/a.css', false, RemoteValueValidator::CSS_URL_FOREIGN_HOST],
+            'http' => ['http://myshop.pl/a.css', false, RemoteValueValidator::CSS_URL_NOT_HTTPS],
+            'http in local development' => ['http://myshop.pl/a.css', true, null],
+            'javascript' => ['javascript:alert(1)', true, RemoteValueValidator::CSS_URL_NOT_ABSOLUTE],
+            'protocol-relative' => ['//myshop.pl/a.css', false, RemoteValueValidator::CSS_URL_NOT_ABSOLUTE],
+            'relative' => ['/themes/a.css', false, RemoteValueValidator::CSS_URL_NOT_ABSOLUTE],
+            'quote breaks out of the attribute' => ['https://myshop.pl/a.css"onload="x', false, RemoteValueValidator::CSS_URL_INVALID],
+            'ftp' => ['ftp://myshop.pl/a.css', true, RemoteValueValidator::CSS_URL_NOT_HTTPS],
+        ];
+    }
+
+    /**
+     * All three CSS fields of the settings form go through the host check; none uses a substring match any more.
+     */
+    public function testSettingsFormChecksAllThreeFields()
+    {
+        $settingsForm = file_get_contents(__DIR__ . '/../../../src/View/SettingsForm.php');
+
+        $this->assertContains("self::validateCustomCssUrl(\\Tools::getValue('COMFINO_PAYWALL_CUSTOM_CSS_URL'))", $settingsForm);
+        $this->assertContains("'COMFINO_WIDGET_CUSTOM_BANNER_CSS_URL',", $settingsForm);
+        $this->assertContains("'COMFINO_WIDGET_CUSTOM_CALCULATOR_CSS_URL',", $settingsForm);
+        $this->assertContains('self::validateCustomCssUrl(\\Tools::getValue($customCssUrlOptionName))', $settingsForm);
+        $this->assertNotContains('stripos($customCssUrl', $settingsForm);
     }
 }

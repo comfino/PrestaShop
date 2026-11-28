@@ -58,6 +58,16 @@ if (!class_exists('Configuration', false)) {
         {
             return array_key_exists($key . '|' . (int) $idShopGroup . '|' . (int) $idShop, self::$values);
         }
+
+        public static function getGlobalValue($key, $idLang = null)
+        {
+            return self::$values["$key|0|0"] ?? false;
+        }
+
+        public static function updateGlobalValue($key, $values, $html = false): bool
+        {
+            return self::updateValue($key, $values, $html, 0, 0);
+        }
     }
 }
 
@@ -68,6 +78,16 @@ if (!class_exists('Db', false)) {
         public static $queries = [];
         /** @var callable|null Maps the SQL passed to getValue() to its result; null makes every query return false. */
         public static $valueResolver;
+        /** @var string[] SQL passed to execute() and executeS(), in call order. */
+        public static $executed = [];
+        /** @var callable|null Maps the SQL passed to executeS() to its rows (false = failed query); null returns []. */
+        public static $rowsResolver;
+        /** @var bool Result of execute(). */
+        public static $executeResult = true;
+        /** @var int */
+        public static $affectedRows = 1;
+        /** @var int */
+        public static $insertId = 1;
 
         /** @var self|null */
         private static $instance;
@@ -88,6 +108,40 @@ if (!class_exists('Db', false)) {
         {
             return '8.0.0-test';
         }
+
+        public function execute($sql, $useCache = true): bool
+        {
+            self::$executed[] = $sql;
+
+            return self::$executeResult;
+        }
+
+        public function executeS($sql, $array = true, $useCache = true)
+        {
+            self::$executed[] = $sql;
+
+            return self::$rowsResolver !== null ? (self::$rowsResolver)($sql) : [];
+        }
+
+        public function Affected_Rows(): int
+        {
+            return self::$affectedRows;
+        }
+
+        public function Insert_ID(): int
+        {
+            return self::$insertId;
+        }
+
+        public function getMsgError(): string
+        {
+            return 'test error';
+        }
+
+        public function escape($string, $htmlOk = false, $bqSql = false): string
+        {
+            return addslashes((string) $string);
+        }
     }
 }
 
@@ -106,6 +160,10 @@ if (!class_exists('Shop', false)) {
         public static $contextShopId;
         /** @var int|null */
         public static $contextShopGroupId;
+        /** @var array<int, int> Shop group of each shop, by shop ID. */
+        public static $shopGroups = [];
+        /** @var array<int, string> Shop names by shop ID (getShops(), getShop()). */
+        public static $shops = [];
 
         public static function isFeatureActive(): bool
         {
@@ -125,6 +183,31 @@ if (!class_exists('Shop', false)) {
         public static function getContextShopGroupID($nullIfNoShop = false): ?int
         {
             return self::$contextShopGroupId;
+        }
+
+        public static function getGroupFromShop($shopId, $asId = true)
+        {
+            return self::$shopGroups[(int) $shopId] ?? false;
+        }
+
+        public static function getShops($active = true, $idShopGroup = null, $getAsListId = false): array
+        {
+            if ($getAsListId) {
+                return array_combine(array_keys(self::$shops), array_keys(self::$shops)) ?: [];
+            }
+
+            $shops = [];
+
+            foreach (self::$shops as $idShop => $name) {
+                $shops[$idShop] = ['id_shop' => $idShop, 'name' => $name];
+            }
+
+            return $shops;
+        }
+
+        public static function getShop($idShop)
+        {
+            return isset(self::$shops[(int) $idShop]) ? ['id_shop' => (int) $idShop, 'name' => self::$shops[(int) $idShop]] : false;
         }
 
         /**
@@ -212,6 +295,56 @@ if (!class_exists('Validate', false)) {
         public static function isLoadedObject($object): bool
         {
             return is_object($object) && !empty($object->id);
+        }
+    }
+}
+
+if (!class_exists('Cart', false)) {
+    class Cart
+    {
+        const BOTH = 3;
+        const ONLY_SHIPPING = 5;
+
+        public $id = 1;
+        public $id_carrier = 0;
+        public $id_address_delivery = 0;
+        public $id_address_invoice = 0;
+
+        /** @var float Order total with taxes (BOTH) */
+        public $orderTotal = 0.0;
+        /** @var float Shipping with taxes (ONLY_SHIPPING) */
+        public $shippingTotal = 0.0;
+
+        public function getOrderTotal($withTaxes = true, $type = self::BOTH)
+        {
+            return $type === self::ONLY_SHIPPING ? $this->shippingTotal : $this->orderTotal;
+        }
+
+        public function getProducts()
+        {
+            return [];
+        }
+
+        public function getAddressCollection()
+        {
+            return [];
+        }
+    }
+}
+
+if (!class_exists('Carrier', false)) {
+    class Carrier
+    {
+        public $id = 0;
+
+        public function __construct($id = null)
+        {
+            $this->id = (int) $id;
+        }
+
+        public static function getIdTaxRulesGroupByIdCarrier($idCarrier)
+        {
+            return 0;
         }
     }
 }

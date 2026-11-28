@@ -57,24 +57,21 @@ class WidgetCacheSafetyTest extends TestCase
         $this->assertNotContains("\$variables['TRACK_ID']", $frontendManager);
     }
 
-    public function testLoaderMergesSessionValuesBeforeLoadingWidgetScript()
+    public function testWidgetScriptIsLoadedFromCdnAndGetsTheSessionUrl()
     {
         $comfino = file_get_contents(self::ROOT . '/comfino.php');
         $frontendManager = file_get_contents(self::ROOT . '/src/View/FrontendManager.php');
 
-        $this->assertNotContains("'comfino-widget'", $comfino, 'The widget script must be loaded by the loader only.');
-        $this->assertContains("'comfino-widget-loader'", $comfino);
-        $this->assertNotContains('renderWidgetLoaderElement', $frontendManager, 'The loader must not be embedded inline.');
-        $this->assertContains('data-session-url', $frontendManager);
-
-        foreach (['widget-loader.js', 'widget-loader.min.js'] as $file) {
-            $script = file_get_contents(self::ROOT . '/views/js/front/' . $file);
-
-            $this->assertContains('data-session-url', $script, $file);
-            $this->assertContains('data-widget-script-url', $script, $file);
-            $this->assertContains('trackId', $script, $file);
-            $this->assertContains('loggingToken', $script, $file);
-            $this->assertLessThan(strrpos($script, 'then('), strpos($script, 'fetch('), $file);
-        }
+        $this->assertContains("'comfino-widget'", $comfino);
+        $this->assertContains('getProductWidgetScriptUrl()', $comfino);
+        $this->assertContains("'sessionUrl' => ApiService::getControllerUrl('widgetsession'),", $frontendManager);
+        // Passed through buildConfig(), so the shared key allowlist must keep it.
+        $this->assertContains('sessionUrl', \Comfino\Common\Frontend\ProductWidgetScriptHelper::WIDGET_CONFIG_KEYS);
+        $this->assertSame(
+            ['sessionUrl' => 'https://shop.example/module/comfino/widgetsession'],
+            \Comfino\Common\Frontend\ProductWidgetScriptHelper::buildConfig(['sessionUrl' => 'https://shop.example/module/comfino/widgetsession'])
+        );
+        $this->assertFileNotExists(self::ROOT . '/views/js/front/widget-loader.js');
+        $this->assertFileNotExists(self::ROOT . '/views/js/front/widget-loader.min.js');
     }
 }

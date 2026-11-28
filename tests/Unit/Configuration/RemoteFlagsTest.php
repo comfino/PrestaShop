@@ -155,7 +155,11 @@ class RemoteFlagsTest extends TestCase
     public function testRemoteFlagsIsAccessibleAndAllowlistKept()
     {
         $this->assertContains('COMFINO_REMOTE_FLAGS', ConfigManager::ACCESSIBLE_CONFIG_OPTIONS);
-        $this->assertCount(38, ConfigManager::ACCESSIBLE_CONFIG_OPTIONS, '37 options of 4.3.1 plus COMFINO_REMOTE_FLAGS.');
+        $this->assertCount(
+            43,
+            ConfigManager::ACCESSIBLE_CONFIG_OPTIONS,
+            '37 options of 4.3.1, COMFINO_REMOTE_FLAGS (4.4.0) and the five checkout label and widget display options (4.5.0).'
+        );
     }
 
     public function testEmptyNameListIsSeededFromBodyWithoutPromo()

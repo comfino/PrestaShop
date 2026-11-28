@@ -32,8 +32,8 @@ use Comfino\Extended\Auth\PaywallAuthTokenGenerator;
 use PHPUnit\Framework\TestCase;
 
 /**
- * PW1/PW2: the paywalltoken front controller gives the shopper's own checkout a fresh paywall auth token, so the SDK can
- * rebuild the paywall iframe after the 15-minute token lifetime instead of loading a 401.
+ * The paywalltoken front controller gives the shopper's own checkout a fresh paywall auth token, so the SDK can rebuild
+ * the paywall iframe after the 15-minute token lifetime instead of loading a 401.
  */
 class PaywallTokenControllerTest extends TestCase
 {
