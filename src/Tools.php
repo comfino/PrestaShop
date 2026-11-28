@@ -58,9 +58,20 @@ class Tools
      */
     public function formatPrice(float $price, int $currencyId)
     {
-        return COMFINO_PS_17 && $this->locale !== null
-            ? $this->locale->formatPrice($price, $this->getCurrencyIsoCode($currencyId))
-            : \Tools::displayPrice($price);
+        if (COMFINO_PS_17 && $this->locale === null && method_exists($this->context, 'getCurrentLocale')) {
+            $this->locale = $this->context->getCurrentLocale();
+        }
+
+        if (COMFINO_PS_17 && $this->locale !== null) {
+            return $this->locale->formatPrice($price, $this->getCurrencyIsoCode($currencyId));
+        }
+
+        // Tools::displayPrice() is gone in PrestaShop 9.
+        if (method_exists(\Tools::class, 'displayPrice')) {
+            return \Tools::displayPrice($price);
+        }
+
+        return number_format($price, 2, ',', ' ') . ' ' . $this->getCurrencyIsoCode($currencyId);
     }
 
     public function getCurrencyIsoCode(int $currencyId): string

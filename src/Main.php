@@ -28,6 +28,7 @@ namespace Comfino;
 
 use Comfino;
 use Comfino\Api\ApiClient;
+use Comfino\Api\ApiHealth;
 use Comfino\Api\ApiService;
 use Comfino\Common\Backend\FileUtils;
 use Comfino\Configuration\ConfigManager;
@@ -37,8 +38,8 @@ use Comfino\FinancialProduct\ProductTypesListTypeEnum;
 use Comfino\Order\OrderManager;
 use Comfino\Order\ShopStatusManager;
 use Comfino\PluginShared\CacheManager;
+use Comfino\Queue\QueueBootstrap;
 use Comfino\Extended\Auth\PaywallAuthTokenGenerator;
-use Comfino\Telemetry\ShopEnvironmentReporter;
 use Comfino\View\FrontendManager;
 use Comfino\View\PaywallCartSerializer;
 use Comfino\View\SettingsForm;
@@ -63,6 +64,7 @@ final class Main
         'actionFrontControllerSetMedia',
         'actionAdminControllerSetMedia',
         'displayBackOfficeHeader',
+        'actionCronJob',
     ];
 
     private const PS16_HOOKS = [
@@ -120,6 +122,9 @@ final class Main
             $resultStats['operations'][] = ['name' => 'init_configuration_options', 'success' => false];
         }
 
+        // A missing table only disables the retries: cancellations are then sent directly.
+        $resultStats['operations'][] = ['name' => 'queue_table_created', 'success' => QueueBootstrap::createTable()];
+
         $customStatusStats = ShopStatusManager::addCustomOrderStatuses($module);
         $resultStats = array_merge($resultStats, array_diff_key($customStatusStats, ['operations' => []]));
         $resultStats['operations'] = array_merge($resultStats['operations'], $customStatusStats['operations']);
@@ -176,8 +181,9 @@ final class Main
             $resultStats['operations'][] = ['name' => 'uninstall_notification_sent' , 'success' => false];
         }
 
-        // Data minimization: nothing the module collected stays behind (logs, cache, update notice state).
+        // Data minimization: nothing the module collected stays behind (logs, cache, update notice state, queue).
         $resultStats['operations'][] = ['name' => 'module_data_removal', 'success' => self::removeModuleData()];
+        $resultStats['operations'][] = ['name' => 'queue_table_dropped', 'success' => QueueBootstrap::dropTable()];
 
         return $resultStats['statuses_remove_failed'] === 0 &&
             $resultStats['statuses_update_failed'] === 0 &&
@@ -191,7 +197,15 @@ final class Main
     {
         $result = true;
 
-        foreach (['COMFINO_UPDATE_NOTICE_DISMISSED', 'COMFINO_GITHUB_VERSION_CHECK_TIME', 'COMFINO_GITHUB_VERSION_INFO'] as $optionName) {
+        $optionNames = [
+            'COMFINO_UPDATE_NOTICE_DISMISSED',
+            'COMFINO_GITHUB_VERSION_CHECK_TIME',
+            'COMFINO_GITHUB_VERSION_INFO',
+            ApiHealth::HEALTH_OPTION,
+            ApiHealth::LAST_DRAIN_OPTION,
+        ];
+
+        foreach ($optionNames as $optionName) {
             $result &= \Configuration::deleteByName($optionName);
         }
 
@@ -233,6 +247,7 @@ final class Main
      * - Adds missing configuration options.
      * - Re-registers all PrestaShop hooks.
      * - Recreates custom order statuses.
+     * - Creates the request queue table if it is missing.
      * - Clears configuration and frontend cache.
      *
      * @return array Reset operation statistics
@@ -289,7 +304,10 @@ final class Main
         $resultStats = array_merge($resultStats, array_diff_key($reinitStats, ['operations' => []]));
         $resultStats['operations'] = array_merge($resultStats['operations'], $reinitStats['operations']);
 
-        // 4. Clear configuration and frontend cache.
+        // 4. Create the request queue table if it is missing (interrupted upgrade, files replaced by hand).
+        $resultStats['operations'][] = ['name' => 'queue_table_created', 'success' => QueueBootstrap::createTable()];
+
+        // 5. Clear configuration and frontend cache.
         CacheManager::getCachePool()->clear();
 
         return $resultStats;
@@ -497,7 +515,7 @@ final class Main
             'trackingConsent' => (bool) ConfigManager::getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT'),
             'loanAmount' => $loanAmount,
             'paymentMethodAuth' => ConfigManager::getPaywallLogoAuthHash(),
-            'paymentMethodLabel' => ConfigManager::getConfigurationValue('COMFINO_PAYMENT_TEXT') ?: null,
+            'paymentMethodLabel' => ConfigManager::getPaymentMethodLabel(),
             'environment' => ConfigManager::isSandboxMode() ? 'sandbox' : 'production',
             'sdkScriptUrl' => ConfigManager::getSdkScriptUrl(),
             'productTypes' => $allowedProductTypes !== null
@@ -522,13 +540,19 @@ final class Main
             'scriptNonce' => self::getScriptNonce(),
         ];
 
+        $paymentLabel = ConfigManager::getPaymentMethodLabelText(
+            ConfigManager::isPaymentTextEnabled()
+                ? []
+                : SettingsManager::getProductTypePublicNames(ProductTypesListTypeEnum::LIST_TYPE_PAYWALL)
+        );
+
         $templateVariables = [
             'loan_amount' => $loanAmount,
             'comfino_settings_json' => self::encodeCheckoutConfig($comfinoSettings),
             'checkout_script_url' => ConfigManager::getCheckoutScriptUrl(),
             'script_nonce' => self::getScriptNonce(),
             'is_ps_16' => !COMFINO_PS_17,
-            'comfino_label' => ConfigManager::getConfigurationValue('COMFINO_PAYMENT_TEXT'),
+            'comfino_label' => $paymentLabel,
             'comfino_default_logo_url' => ConfigManager::getDefaultLogoUrl(),
             'comfino_redirect_url' => ApiService::getControllerUrl('payment'),
         ];
@@ -541,7 +565,7 @@ final class Main
             $comfinoPaymentOption = new \PrestaShop\PrestaShop\Core\Payment\PaymentOption();
             $comfinoPaymentOption->setModuleName($module->name)
                 ->setAction(ApiService::getControllerUrl('payment'))
-                ->setCallToActionText(ConfigManager::getConfigurationValue('COMFINO_PAYMENT_TEXT'))
+                ->setCallToActionText($paymentLabel)
                 ->setLogo(ConfigManager::getDefaultLogoUrl())
                 /* PS core submits ONLY the form it renders from these inputs (`#pay-with-{option.id}-form`) on
                    "place order" — it never submits setAdditionalInformation()'s markup (our own payment.tpl,
@@ -584,6 +608,14 @@ final class Main
 
         if (!$module->active || !OrderManager::checkCartCurrency($module, $cart) || empty(ConfigManager::getApiKey())) {
             DebugLogger::logEvent('[PAYWALL]', 'paymentIsAvailable - plugin disabled or incomplete configuration.');
+
+            return false;
+        }
+
+        /* ComfinoPay has not answered several times in a row: withdraw the payment option for a few minutes instead of
+           showing a tile that cannot load. */
+        if (ApiHealth::isCircuitOpen()) {
+            DebugLogger::logEvent('[PAYWALL]', 'paymentIsAvailable - ComfinoPay API unreachable, payment option withdrawn.');
 
             return false;
         }

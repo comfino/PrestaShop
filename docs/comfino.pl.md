@@ -48,9 +48,14 @@ Pola parametrów konfiguracyjnych:
 **USTAWIENIA PŁATNOŚCI**
 
 * **Klucz API środowiska produkcyjnego** — unikalny klucz dostępowy umożliwiający komunikację modułu z API ComfinoPay (otrzymasz go od przedstawiciela ComfinoPay)
-* **Tekst płatności** — tekst wyświetlany na liście metod płatności (domyślnie `"ComfinoPay"`)
+* **Własny tekst płatności** — gdy włączone, lista metod płatności pokazuje tekst poniżej; gdy wyłączone, pokazuje nazwy ofert finansowania wybranych poniżej
+* **Tekst płatności** — tekst wyświetlany na liście metod płatności (domyślnie `"ComfinoPay"`); używany także wtedy, gdy poniżej nie wybrano żadnej oferty
+* **Produkty finansowe w nazwie płatności** — maksymalnie dwie oferty finansowania, których nazwy są pokazywane w nazwie metody płatności, gdy własny tekst jest wyłączony
 * **Minimalna kwota w koszyku** — wartość koszyka, od której dostępna jest płatność ComfinoPay (domyślnie: 30 zł)
 * **Użyj numeru zamówienia jako zewnętrznego ID** — Używaj numeru zamówienia widocznego dla klienta zamiast numerycznego ID zamówienia w komunikacji z API ComfinoPay. Dotyczy tylko nowych zamówień.
+* **Statystyki ścieżki klienta** — łączy wizyty tego samego klienta na stronie produktu i w koszyku w jedną ścieżkę w statystykach ComfinoPay; działa tylko wtedy, gdy klient zaakceptował statystyczne pliki cookie
+
+Zapisane klucze API nie są nigdy wyświetlane. Pod każdym polem klucza widać cztery ostatnie znaki zapisanego klucza. Pozostaw pole puste, aby zachować zapisany klucz, albo wpisz nowy klucz, aby go zastąpić: nowy klucz jest sprawdzany w ComfinoPay przed zapisaniem, a nieprawidłowy klucz nie jest zapisywany. Klucz środowiska testowego można usunąć polem wyboru „Usuń zapisany klucz”.
 
 **Ustawienia paywalla**
 
@@ -100,6 +105,8 @@ Dostępność typów ofert na liście jest uzależniona od indywidualnej umowy i
 * **Metoda osadzania** — sposób orientacji widgetu względem elementu kontenera [`INSERT_INTO_FIRST`, `INSERT_INTO_LAST`, `INSERT_BEFORE`, `INSERT_AFTER`]
 * **Niestandardowy styl CSS banera** — Odnośnik do pliku CSS ze stylami nadpisującymi wygląd banera (akceptowane są tylko adresy bezwzględne z domeny sklepu)
 * **Niestandardowy styl CSS kalkulatora** — Odnośnik do pliku CSS ze stylami nadpisującymi wygląd kalkulatora (akceptowane są tylko adresy bezwzględne z domeny sklepu)
+* **Samodzielny kalkulator** — ukrywa baner na stronie produktu; kalkulator rat otwiera się z elementu wskazanego w następnym polu
+* **Element otwierający kalkulator** — selektor CSS elementu, który otwiera kalkulator, na przykład przycisku Twojego motywu
 
 Szczegółowe informacje o działaniu widgetu i jego opcjach konfiguracyjnych znajdziesz w osobnej [dokumentacji widgetu ComfinoPay](https://comfino.pl/widgets/comfino-prestashop/pl).
 
@@ -127,6 +134,8 @@ Przed uruchomieniem płatności na sklepie produkcyjnym, wyłącz tryb deweloper
 Zakładka zawiera informacje techniczne o wtyczce i środowisku (wersja wtyczki, wersja sklepu, wersja PHP i serwera www, itp.).\
 
 <img src="images/pl/configuration5a.png" width="1000">
+
+Sekcja **Połączenie i anulowania zamówień** pokazuje ostatnie udane połączenie z ComfinoPay, liczbę nieudanych połączeń z rzędu, anulowania zamówień oczekujące na wysłanie (w instalacji wielosklepowej osobno dla każdego sklepu), wynik ostatniego wysyłania oraz to, czy wszystkie pliki modułu pochodzą z tej samej wersji. Jeśli ComfinoPay kilka razy z rzędu nie odpowie, płatność ComfinoPay jest ukrywana na kilka minut i wraca samoczynnie. Jeśli pliki modułu pochodzą z różnych wersji, wgraj paczkę modułu ponownie. Przycisk „Wyślij oczekujące anulowania teraz” wysyła oczekujące anulowania od razu.
 
 Zawiera też listę ostatnich błędów wraz z podglądem lokalnego dziennika błędów (log błędów) oraz listę z zapisanymi w trybie debug operacjami wewnętrznymi wtyczki (log trybu debugowania).
 Jest również opcja wyczyszczenia dziennika błędów, jak i listy operacji wewnętrznych w trybie debug.
@@ -170,6 +179,8 @@ W trybie tym wtyczka używa klucza z zakładki `"USTAWIENIA DEWELOPERSKIE"` do k
 ## UWAGI
 
 * Moduł płatności ComfinoPay wymaga ustawienia numeru telefonu klienta jako wymaganego w procesie wprowadzania danych kontaktowych klienta. Numer telefonu jest używany do przesyłania kodów i informowania klienta o statusie transakcji, na dalszym etapie procesowania płatności ComfinoPay. W przypadku braku numeru telefonu transakcja płatnicza ComfinoPay zakończy się błędem wyświetlonym na stronie sklepu. 
+* Anulowania zamówień są wysyłane do ComfinoPay od razu. Jeśli ComfinoPay jest nieosiągalny, anulowanie czeka i jest wysyłane ponownie automatycznie: po następnej aktualizacji statusu z ComfinoPay, przez cogodzinne zadanie modułu „Cron tasks manager” (cronjobs), jeśli jest zainstalowany, albo przyciskiem w zakładce "DIAGNOSTYKA WTYCZKI". Anulowanie, którego nie udało się wysłać przez 30 dni, jest usuwane. Jeśli anulowania sklepu są wstrzymane, bo ComfinoPay odrzucił jego klucz API, na pulpicie panelu administracyjnego widać komunikat, dopóki nie zostaną wysłane.
+* Jeśli sklep używa pamięci podręcznej stron (moduł full-page cache, Varnish, Cloudflare, LiteSpeed), adresy modułu `/module/comfino/widgetsession`, `/module/comfino/paywalltoken` i `/module/comfino/processqueue` (oraz ich postać `index.php?fc=module&module=comfino&controller=…`) nie mogą być zapisywane w pamięci podręcznej.
 * System notyfikacji modułu wymaga dostępności metody HTTP "PUT". Moduł otrzymuje informacje o zmianach statusu transakcji ComfinoPay i stosownie zmienia wewnętrzny status zamówienia w PrestaShop. W przypadku problemów z notyfikacjami należy sprawdzić ustawienia serwera www w Twoim panelu hostingu.
 * Dane klienta i zamówienia wymagane przez moduł ComfinoPay:
     * Klient:

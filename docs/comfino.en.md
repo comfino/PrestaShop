@@ -48,9 +48,14 @@ Configuration parameter fields:
 **PAYMENT SETTINGS**
 
 * **Production environment API key** — a unique access key that allows the module to communicate with the ComfinoPay API (you will receive it from a ComfinoPay representative)
-* **Payment text** — text displayed on the list of payment methods (default `"ComfinoPay"`)
+* **Use custom payment text** — when enabled, the payment method list shows the text below; when disabled, it shows the names of the financing offers selected below
+* **Payment text** — text displayed on the list of payment methods (default `"ComfinoPay"`); also used when no financing offer is selected below
+* **Financial products in the payment label** — up to two financing offers whose names are shown in the payment method label when the custom text is disabled
 * **Minimal amount in cart** — the value of the cart from which ComfinoPay payment is available (default: 30 PLN)
 * **Use order reference as external ID** — Use customer-visible order reference instead of numeric order ID for ComfinoPay API integration. New orders only.
+* **Shopper journey statistics** — links the product page and checkout visits of the same shopper into one journey in the ComfinoPay statistics; used only when the shopper has accepted statistics cookies
+
+The saved API keys are never displayed. Below each key field you see the last four characters of the saved key. Leave the field empty to keep the saved key, or enter a new key to replace it: a new key is checked with ComfinoPay before it is saved, and an invalid key is not saved. The test environment key can be removed with the "Remove saved key" checkbox.
 
 **Paywall settings**
 
@@ -100,6 +105,8 @@ The availability of offer types on the list depends on the individual contract a
 * **Embedding method** — how the widget is oriented relative to the container element [`INSERT_INTO_FIRST`, `INSERT_INTO_LAST`, `INSERT_BEFORE`, `INSERT_AFTER`]
 * **Custom banner CSS style** — Link to a CSS file with styles overriding the banner's appearance (only absolute addresses from the store's domain are accepted)
 * **Custom calculator CSS style** — Link to a CSS file with styles overriding the calculator's appearance (only absolute addresses from the store's domain are accepted)
+* **Standalone calculator** — hides the banner on the product page; the installment calculator opens from the element given in the next field
+* **Calculator trigger element** — CSS selector of the element that opens the calculator, for example a button of your theme
 
 Detailed information on the operation of the widget and its configuration options can be found in a separate [ComfinoPay widget documentation](https://comfino.pl/widgets/comfino-prestashop/en).
 
@@ -127,6 +134,8 @@ Before launching payments on the production store, disable developer mode to blo
 The tab contains technical information about the plugin and the environment (plugin version, store version, PHP and web server version, etc.).\
 
 <img src="images/en/configuration5a.png" width="1000">
+
+The **Connection and order cancellations** section shows the last successful connection to ComfinoPay, failed connections in a row, the order cancellations waiting to be sent (per shop in a multistore installation), the result of the last sending and whether all module files come from the same version. If ComfinoPay does not answer several times in a row, the ComfinoPay payment option is hidden for a few minutes and comes back on its own. If the module files come from different versions, upload the module package again. The "Send waiting cancellations now" button sends the waiting cancellations at once.
 
 It also contains a list of recent errors with a preview of the local error log and a list of the plugin's internal operations recorded in debug mode (debug mode log).
 There is also an option to clear the error log as well as the list of internal operations in debug mode.
@@ -170,6 +179,8 @@ In this mode, the plugin uses the key from the `"DEVELOPER SETTINGS"` tab to com
 ## REMARKS
 
 * The ComfinoPay payment module requires you to set the customer's phone number as required in the process of entering the customer's contact details. The phone number is used to send codes and inform the customer about the status of the transaction, at a later stage of ComfinoPay payment processing. In case of absence of a telephone number, the ComfinoPay payment transaction will end with an error displayed on the store's website.
+* Order cancellations are sent to ComfinoPay at once. If ComfinoPay cannot be reached, the cancellation waits and is sent again automatically: after the next status update from ComfinoPay, by the hourly task of the "Cron tasks manager" module (cronjobs) if it is installed, or with the button in the "PLUGIN DIAGNOSTICS" tab. A cancellation that still cannot be sent after 30 days is removed. If cancellations of a shop are on hold because ComfinoPay rejected its API key, a notice is shown on the back office dashboard until they are sent.
+* If your shop uses a page cache (a full-page cache module, Varnish, Cloudflare, LiteSpeed), the module's addresses `/module/comfino/widgetsession`, `/module/comfino/paywalltoken` and `/module/comfino/processqueue` (and their forms `index.php?fc=module&module=comfino&controller=…`) must not be cached.
 * The module notification system requires the availability of the HTTP "PUT" method. The module receives information about changes in the status of ComfinoPay transactions and changes the internal order status in PrestaShop accordingly. In case of problems with notifications, check the web server settings in your hosting panel.
 * Customer and order data required by the ComfinoPay module:
     * Customer:

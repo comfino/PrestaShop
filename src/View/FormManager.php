@@ -52,9 +52,18 @@ final class FormManager
 
         foreach (ConfigManager::CONFIG_OPTIONS as $options) {
             foreach ($options as $optionName => $optionType) {
+                // API keys are never written into the page (masked fields, see ApiKeyField).
+                if ($optionName === 'COMFINO_API_KEY' || $optionName === 'COMFINO_SANDBOX_API_KEY') {
+                    $helper->fields_value[$optionName] = '';
+
+                    continue;
+                }
+
                 $helper->fields_value[$optionName] = ConfigManager::getConfigurationValue($optionName);
 
-                if ($optionName === 'COMFINO_WIDGET_OFFER_TYPES' && is_array($helper->fields_value[$optionName])) {
+                if (($optionName === 'COMFINO_WIDGET_OFFER_TYPES' || $optionName === 'COMFINO_CHECKOUT_PRODUCT_TYPES') &&
+                    is_array($helper->fields_value[$optionName])
+                ) {
                     foreach ($helper->fields_value[$optionName] as $optionValue) {
                         $helper->fields_value["{$optionName}_{$optionValue}"] = $optionValue;
                     }

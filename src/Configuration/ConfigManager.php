@@ -53,7 +53,9 @@ final class ConfigManager
     public const CONFIG_OPTIONS = [
         'payment_settings' => [
             'COMFINO_API_KEY' => ConfigurationManager::OPT_VALUE_TYPE_STRING,
+            'COMFINO_PAYMENT_TEXT_ENABLED' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
             'COMFINO_PAYMENT_TEXT' => ConfigurationManager::OPT_VALUE_TYPE_STRING,
+            'COMFINO_CHECKOUT_PRODUCT_TYPES' => ConfigurationManager::OPT_VALUE_TYPE_STRING_ARRAY,
             'COMFINO_MINIMAL_CART_AMOUNT' => ConfigurationManager::OPT_VALUE_TYPE_FLOAT,
             'COMFINO_USE_ORDER_REFERENCE' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
             'COMFINO_PAYWALL_DIRECT_REDIRECT' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
@@ -79,6 +81,8 @@ final class ConfigManager
             'COMFINO_WIDGET_SHOW_PROVIDER_LOGOS' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
             'COMFINO_WIDGET_CUSTOM_BANNER_CSS_URL' => ConfigurationManager::OPT_VALUE_TYPE_STRING,
             'COMFINO_WIDGET_CUSTOM_CALCULATOR_CSS_URL' => ConfigurationManager::OPT_VALUE_TYPE_STRING,
+            'COMFINO_WIDGET_DISABLE_BANNER' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
+            'COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR' => ConfigurationManager::OPT_VALUE_TYPE_STRING,
         ],
         'developer_settings' => [
             'COMFINO_IS_SANDBOX' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
@@ -103,12 +107,24 @@ final class ConfigManager
             'COMFINO_ERROR_LOGGING_ACCESS_TOKEN' => ConfigurationManager::OPT_VALUE_TYPE_STRING,
             'COMFINO_ERROR_LOGGING_ACCESS_TOKEN_EXPIRES_AT' => ConfigurationManager::OPT_VALUE_TYPE_INT,
             'COMFINO_REMOTE_FLAGS' => ConfigurationManager::OPT_VALUE_TYPE_STRING_ARRAY,
+            'COMFINO_CHECKOUT_PRODUCT_TYPES_ORDER' => ConfigurationManager::OPT_VALUE_TYPE_STRING_ARRAY,
+            'COMFINO_RETRY_QUEUE_ENABLED' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
+            'COMFINO_RETRY_QUEUE_MAX_ATTEMPTS' => ConfigurationManager::OPT_VALUE_TYPE_INT,
+            'COMFINO_RETRY_QUEUE_BATCH_SIZE' => ConfigurationManager::OPT_VALUE_TYPE_INT,
+            'COMFINO_RETRY_QUEUE_COOLDOWN' => ConfigurationManager::OPT_VALUE_TYPE_INT,
+            'COMFINO_RETRY_QUEUE_BASE_DELAY' => ConfigurationManager::OPT_VALUE_TYPE_INT,
+            'COMFINO_RETRY_QUEUE_MAX_DELAY' => ConfigurationManager::OPT_VALUE_TYPE_INT,
+            'COMFINO_API_QUEUE_CONNECT_TIMEOUT' => ConfigurationManager::OPT_VALUE_TYPE_INT,
+            'COMFINO_API_QUEUE_TIMEOUT' => ConfigurationManager::OPT_VALUE_TYPE_INT,
         ],
     ];
 
     public const ACCESSIBLE_CONFIG_OPTIONS = [
         // Payment settings
         'COMFINO_PAYMENT_TEXT',
+        'COMFINO_PAYMENT_TEXT_ENABLED',
+        'COMFINO_CHECKOUT_PRODUCT_TYPES',
+        'COMFINO_CHECKOUT_PRODUCT_TYPES_ORDER',
         'COMFINO_MINIMAL_CART_AMOUNT',
         'COMFINO_USE_ORDER_REFERENCE',
         'COMFINO_PAYWALL_DIRECT_REDIRECT',
@@ -132,6 +148,8 @@ final class ConfigManager
         'COMFINO_WIDGET_SHOW_PROVIDER_LOGOS',
         'COMFINO_WIDGET_CUSTOM_BANNER_CSS_URL',
         'COMFINO_WIDGET_CUSTOM_CALCULATOR_CSS_URL',
+        'COMFINO_WIDGET_DISABLE_BANNER',
+        'COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR',
         // Developer settings
         'COMFINO_IS_SANDBOX',
         'COMFINO_DEBUG',
@@ -171,7 +189,48 @@ final class ConfigManager
         'COMFINO_IGNORED_STATUSES',
         'COMFINO_FORBIDDEN_STATUSES',
         'COMFINO_STATUS_MAP',
+        // Outbound request queue: one queue table serves every shop. Never remotely writable.
+        'COMFINO_RETRY_QUEUE_ENABLED',
+        'COMFINO_RETRY_QUEUE_MAX_ATTEMPTS',
+        'COMFINO_RETRY_QUEUE_BATCH_SIZE',
+        'COMFINO_RETRY_QUEUE_COOLDOWN',
+        'COMFINO_RETRY_QUEUE_BASE_DELAY',
+        'COMFINO_RETRY_QUEUE_MAX_DELAY',
+        'COMFINO_API_QUEUE_CONNECT_TIMEOUT',
+        'COMFINO_API_QUEUE_TIMEOUT',
     ];
+
+    /** Settings of the outbound request queue, all in GLOBAL_CONFIG_OPTIONS and none in ACCESSIBLE_CONFIG_OPTIONS. */
+    public const RETRY_QUEUE_CONFIG_OPTIONS = [
+        'COMFINO_RETRY_QUEUE_ENABLED',
+        'COMFINO_RETRY_QUEUE_MAX_ATTEMPTS',
+        'COMFINO_RETRY_QUEUE_BATCH_SIZE',
+        'COMFINO_RETRY_QUEUE_COOLDOWN',
+        'COMFINO_RETRY_QUEUE_BASE_DELAY',
+        'COMFINO_RETRY_QUEUE_MAX_DELAY',
+        'COMFINO_API_QUEUE_CONNECT_TIMEOUT',
+        'COMFINO_API_QUEUE_TIMEOUT',
+    ];
+
+    /** At most this many financial product names are shown in the checkout payment label. */
+    public const MAX_CHECKOUT_PRODUCT_TYPES = 2;
+
+    /** Priority of financial product types in the checkout payment label (remotely writable). */
+    private const DEFAULT_CHECKOUT_PRODUCT_TYPES_ORDER = [
+        'INSTALLMENTS_ZERO_PERCENT',
+        'PAY_LATER',
+        'CONVENIENT_INSTALLMENTS',
+        'COMPANY_INSTALLMENTS',
+        'COMPANY_BNPL',
+        'PAY_IN_PARTS',
+        'INSTANT_PAYMENTS',
+        'LEASING',
+        'BLIK',
+    ];
+
+    /** Scope string prefixes, shared by the configuration instances and the queue's tenant keys. */
+    private const SCOPE_SHOP_PREFIX = 's';
+    private const SCOPE_GROUP_PREFIX = 'g';
 
     private const CONFIG_MANAGER_OPTIONS = ConfigurationManager::OPT_SERIALIZE_ARRAYS;
 
@@ -263,6 +322,47 @@ final class ConfigManager
     }
 
     /**
+     * Scope string of a given shop, independent of the current context: the queue's tenant key for a request made for
+     * that shop. Null when Multistore is off, where every request uses the one configuration.
+     */
+    public static function getShopScope(int $idShop): ?string
+    {
+        if ($idShop <= 0 || !\Shop::isFeatureActive()) {
+            return null;
+        }
+
+        return self::SCOPE_SHOP_PREFIX . $idShop;
+    }
+
+    /**
+     * Parses a scope string back into the [idShopGroup, idShop] pair \Configuration::get() takes.
+     *
+     * @return array{0: int|null, 1: int|null}
+     *
+     * @throws \InvalidArgumentException On a scope string this module does not write
+     */
+    public static function resolveScope(string $scope): array
+    {
+        if ($scope === '') {
+            return [null, null];
+        }
+
+        if (preg_match('/^([' . self::SCOPE_SHOP_PREFIX . self::SCOPE_GROUP_PREFIX . '])([1-9][0-9]*)\z/', $scope, $matches) !== 1) {
+            throw new \InvalidArgumentException('Invalid configuration scope.');
+        }
+
+        $id = (int) $matches[2];
+
+        if ($matches[1] === self::SCOPE_GROUP_PREFIX) {
+            return [$id, null];
+        }
+
+        $idShopGroup = (int) \Shop::getGroupFromShop($id);
+
+        return [$idShopGroup ?: null, $id];
+    }
+
+    /**
      * Resolves the active shop-context scope for configuration storage.
      *
      * Returns a [scope, idShopGroup, idShop] triple: the scope string keys the per-tenant ConfigurationManager instance,
@@ -283,12 +383,12 @@ final class ConfigManager
                 $idShop = (int) \Shop::getContextShopID(true);
                 $idShopGroup = (int) \Shop::getContextShopGroupID(true);
 
-                return ['s' . $idShop, $idShopGroup ?: null, $idShop ?: null];
+                return [self::SCOPE_SHOP_PREFIX . $idShop, $idShopGroup ?: null, $idShop ?: null];
 
             case \Shop::CONTEXT_GROUP:
                 $idShopGroup = (int) \Shop::getContextShopGroupID(true);
 
-                return ['g' . $idShopGroup, $idShopGroup ?: null, null];
+                return [self::SCOPE_GROUP_PREFIX . $idShopGroup, $idShopGroup ?: null, null];
 
             default: // Shop::CONTEXT_ALL
                 return ['', null, null];
@@ -430,6 +530,141 @@ final class ConfigManager
             self::getConfigurationValue('COMFINO_API_TIMEOUT', 5),
             self::getConfigurationValue('COMFINO_API_CONNECT_NUM_ATTEMPTS', 3)
         );
+    }
+
+    public static function isRetryQueueEnabled(): bool
+    {
+        /* The shared ConfigurationManager reads a missing boolean as false. Until the option is stored (install,
+           upgrade), its default applies. */
+        if (!\Configuration::hasKey('COMFINO_RETRY_QUEUE_ENABLED', null, 0, 0)) {
+            return (bool) self::getDefaultValue('COMFINO_RETRY_QUEUE_ENABLED');
+        }
+
+        return (bool) self::getConfigurationValue('COMFINO_RETRY_QUEUE_ENABLED');
+    }
+
+    /**
+     * Queue settings, cast and clamped: stored values are strings, and the queue constructor rejects out-of-range ones.
+     *
+     * @return array{max_attempts: int, batch_size: int, cooldown: int, base_delay: int, max_delay: int}
+     */
+    public static function getRetryQueueOptions(): array
+    {
+        $baseDelay = self::getClampedInt('COMFINO_RETRY_QUEUE_BASE_DELAY', 0, 3600);
+
+        return [
+            'max_attempts' => self::getClampedInt('COMFINO_RETRY_QUEUE_MAX_ATTEMPTS', 1, 50),
+            'batch_size' => self::getClampedInt('COMFINO_RETRY_QUEUE_BATCH_SIZE', 1, 100),
+            'cooldown' => self::getClampedInt('COMFINO_RETRY_QUEUE_COOLDOWN', 0, 3600),
+            'base_delay' => $baseDelay,
+            'max_delay' => max($baseDelay, self::getClampedInt('COMFINO_RETRY_QUEUE_MAX_DELAY', 0, 86400)),
+        ];
+    }
+
+    /**
+     * Transport options of the short-timeout client used for queued requests: always a single attempt, so a request
+     * never holds the page for the default timeouts and their retries.
+     *
+     * @return int[] [connectTimeout, transferTimeout, connectAttempts]
+     */
+    public static function getQueueTransportOptions(): array
+    {
+        return RemoteValueValidator::clampTransport(
+            self::getConfigurationValue('COMFINO_API_QUEUE_CONNECT_TIMEOUT', self::getDefaultValue('COMFINO_API_QUEUE_CONNECT_TIMEOUT')),
+            self::getConfigurationValue('COMFINO_API_QUEUE_TIMEOUT', self::getDefaultValue('COMFINO_API_QUEUE_TIMEOUT')),
+            1
+        );
+    }
+
+    /**
+     * Payment method label sent to the frontend SDK: the merchant's text when the custom text is on, else the codes of
+     * the selected financial product types (the SDK shows their localized names), else null.
+     *
+     * @return string|string[]|null
+     */
+    public static function getPaymentMethodLabel()
+    {
+        if (self::isPaymentTextEnabled()) {
+            return self::getConfigurationValue('COMFINO_PAYMENT_TEXT') ?: null;
+        }
+
+        $productTypes = self::getCheckoutProductTypes();
+
+        return $productTypes !== [] ? $productTypes : (self::getConfigurationValue('COMFINO_PAYMENT_TEXT') ?: null);
+    }
+
+    /**
+     * Text of the ComfinoPay payment option rendered by PrestaShop: the merchant's text, or the public names of the
+     * selected financial product types joined with " | ". Falls back to the text when no type is selected or the
+     * names cannot be read.
+     *
+     * @param array<string, string> $publicNames Public product type names by code
+     */
+    public static function getPaymentMethodLabelText(array $publicNames): string
+    {
+        $paymentText = (string) self::getConfigurationValue('COMFINO_PAYMENT_TEXT');
+
+        if (self::isPaymentTextEnabled()) {
+            return $paymentText;
+        }
+
+        $names = [];
+
+        foreach (self::getCheckoutProductTypes() as $productType) {
+            if (!empty($publicNames[$productType])) {
+                $names[] = (string) $publicNames[$productType];
+            }
+        }
+
+        return $names !== [] ? implode(' | ', $names) : $paymentText;
+    }
+
+    public static function isPaymentTextEnabled(): bool
+    {
+        return (bool) self::getConfigurationValue('COMFINO_PAYMENT_TEXT_ENABLED');
+    }
+
+    /**
+     * Selected financial product types of the checkout label, in priority order, at most MAX_CHECKOUT_PRODUCT_TYPES.
+     *
+     * @return string[]
+     */
+    public static function getCheckoutProductTypes(): array
+    {
+        $productTypes = self::getConfigurationValue('COMFINO_CHECKOUT_PRODUCT_TYPES');
+
+        if (!is_array($productTypes)) {
+            $productTypes = $productTypes !== null && $productTypes !== '' ? explode(',', (string) $productTypes) : [];
+        }
+
+        return self::sortByCheckoutPriority(
+            array_values(array_unique(array_filter(array_map('trim', array_map('strval', $productTypes)))))
+        );
+    }
+
+    /**
+     * Sorts product type codes by the checkout label priority, unknown codes last, and keeps the first
+     * MAX_CHECKOUT_PRODUCT_TYPES.
+     *
+     * @param string[] $productTypes
+     *
+     * @return string[]
+     */
+    public static function sortByCheckoutPriority(array $productTypes, bool $limit = true): array
+    {
+        $order = self::getConfigurationValue('COMFINO_CHECKOUT_PRODUCT_TYPES_ORDER');
+
+        if (!is_array($order) || $order === []) {
+            $order = self::DEFAULT_CHECKOUT_PRODUCT_TYPES_ORDER;
+        }
+
+        $priority = array_flip(array_values($order));
+
+        usort($productTypes, static function ($first, $second) use ($priority): int {
+            return ($priority[$first] ?? PHP_INT_MAX) <=> ($priority[$second] ?? PHP_INT_MAX);
+        });
+
+        return $limit ? array_slice($productTypes, 0, self::MAX_CHECKOUT_PRODUCT_TYPES) : $productTypes;
     }
 
     public static function getLogoApiHost(): string
@@ -857,6 +1092,45 @@ final class ConfigManager
         return ['trackId' => $trackId ?: null, 'loggingToken' => $loggingToken ?: null];
     }
 
+    /**
+     * Visitor-variant product values of the widget (price for the visitor's group and currency, cart details, the
+     * financial product types available for that price), for the uncached session endpoint. Read from the product ID
+     * of the request, never from the page context. Empty for a product that is missing or not active.
+     *
+     * @return array{price?: int, productCartDetails?: array, availableProductTypes?: string[], language: string, currency: string}
+     */
+    public static function getWidgetProductSessionValues(int $productId): array
+    {
+        $context = \Context::getContext();
+        $values = ['language' => (string) $context->language->iso_code, 'currency' => (string) $context->currency->iso_code];
+
+        if ($productId <= 0) {
+            return $values;
+        }
+
+        $product = new \Product($productId, false, $context->language->id);
+
+        if (!\Validate::isLoadedObject($product) || !$product->active) {
+            return $values;
+        }
+
+        $productData = self::getProductData($productId);
+
+        if ($productData['price'] !== 'null') {
+            $values['price'] = (int) round(((float) $productData['price']) * 100);
+        }
+
+        if (is_array($productData['product_cart_details'])) {
+            $values['productCartDetails'] = $productData['product_cart_details'];
+        }
+
+        if (is_array($productData['available_product_types'])) {
+            $values['availableProductTypes'] = array_values(array_map('strval', $productData['available_product_types']));
+        }
+
+        return $values;
+    }
+
     public static function getConfigurationValues(string $optionsGroup, array $optionsToReturn = []): array
     {
         if (!array_key_exists($optionsGroup, self::CONFIG_OPTIONS)) {
@@ -916,6 +1190,19 @@ final class ConfigManager
             'COMFINO_PAYWALL_TRACKING_CONSENT' => false,
             'COMFINO_PAYWALL_CUSTOM_CSS_URL' => '',
             'COMFINO_REMOTE_FLAGS' => '',
+            'COMFINO_PAYMENT_TEXT_ENABLED' => false,
+            'COMFINO_CHECKOUT_PRODUCT_TYPES' => [],
+            'COMFINO_CHECKOUT_PRODUCT_TYPES_ORDER' => self::DEFAULT_CHECKOUT_PRODUCT_TYPES_ORDER,
+            'COMFINO_WIDGET_DISABLE_BANNER' => false,
+            'COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR' => '',
+            'COMFINO_RETRY_QUEUE_ENABLED' => true,
+            'COMFINO_RETRY_QUEUE_MAX_ATTEMPTS' => 10,
+            'COMFINO_RETRY_QUEUE_BATCH_SIZE' => 20,
+            'COMFINO_RETRY_QUEUE_COOLDOWN' => 300,
+            'COMFINO_RETRY_QUEUE_BASE_DELAY' => 60,
+            'COMFINO_RETRY_QUEUE_MAX_DELAY' => 3600,
+            'COMFINO_API_QUEUE_CONNECT_TIMEOUT' => 1,
+            'COMFINO_API_QUEUE_TIMEOUT' => 2,
         ];
     }
 
@@ -1018,6 +1305,17 @@ final class ConfigManager
             'available_product_types' => $availableProductTypes,
             'product_cart_details' => $productCartDetails,
         ];
+    }
+
+    private static function getClampedInt(string $optionName, int $min, int $max): int
+    {
+        $value = self::getConfigurationValue($optionName);
+
+        if ($value === null || $value === '' || !is_numeric($value)) {
+            $value = self::getDefaultValue($optionName);
+        }
+
+        return max($min, min($max, (int) $value));
     }
 
     private static function getAvailableConfigOptions(): array

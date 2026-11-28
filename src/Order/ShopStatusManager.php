@@ -34,6 +34,7 @@ use Comfino\DebugLogger;
 use Comfino\ErrorLogger;
 use Comfino\Extended\Api\Dto\Plugin\OperationContext;
 use Comfino\Main;
+use Comfino\Queue\QueueBootstrap;
 use Comfino\View\FrontendManager;
 
 if (!defined('_PS_VERSION_')) {
@@ -584,6 +585,21 @@ final class ShopStatusManager
                     $orderId = (string) $order->id;
                 }
 
+                /* One short attempt now; a failure a later attempt can fix is queued and sent by the next drain. The
+                   cancellation is bound to the shop that owns the order, not to the current context. */
+                $submitResult = QueueBootstrap::submitCancellation($orderId, (int) $order->id, (int) $order->id_shop);
+
+                if ($submitResult !== null) {
+                    DebugLogger::logEvent(
+                        '[ORDER_STATUS_UPDATE]',
+                        'Order cancellation handed to the request queue.',
+                        ['orderId' => (int) $order->id, 'result' => $submitResult]
+                    );
+
+                    return;
+                }
+
+                // Queue off or unusable: send it directly, as before the queue.
                 try {
                     // Send notification about canceled order paid by ComfinoPay.
                     ApiClient::getInstance()->cancelOrder($orderId);

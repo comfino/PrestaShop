@@ -27,6 +27,7 @@
 namespace Comfino\Configuration;
 
 use Comfino\Api\ApiClient;
+use Comfino\Api\ApiHealth;
 use Comfino\Api\Dto\Payment\LoanTypeEnum;
 use Comfino\Common\Backend\Payment\ProductTypeFilter\FilterByCartValueLowerLimit;
 use Comfino\Common\Backend\Payment\ProductTypeFilter\FilterByExcludedCategory;
@@ -59,6 +60,30 @@ final class SettingsManager
 
     /** @var ProductTypeFilterManager */
     private static $filterManager;
+
+    /**
+     * Public (shopper-facing, localized) names of the financial product types by code, read with the same API call
+     * and cache as getProductTypes().
+     *
+     * @return array<string, string>
+     */
+    public static function getProductTypePublicNames(string $listType): array
+    {
+        $cacheKey = "product_types_public.$listType." . \Context::getContext()->language->iso_code;
+
+        try {
+            if (($publicNames = CacheManager::get($cacheKey)) === null) {
+                // Fills both caches.
+                self::getProductTypes($listType);
+
+                $publicNames = CacheManager::get($cacheKey);
+            }
+        } catch (\Throwable $e) {
+            return [];
+        }
+
+        return is_array($publicNames) ? $publicNames : [];
+    }
 
     public static function getProductTypesSelectList(string $listType): array
     {
@@ -114,9 +139,17 @@ final class SettingsManager
         try {
             $productTypes = ApiClient::getInstance()->getProductTypes($listTypeEnum);
             $productTypesList = $productTypes->productTypesWithNames;
+
+            ApiHealth::recordSuccess();
             $cacheTtl = self::resolveCacheTtl((int) $productTypes->getHeader('Comfino-Cache-TTL', '0'));
 
             CacheManager::set($cacheKey, $productTypesList, $cacheTtl, ['admin_product_types']);
+            CacheManager::set(
+                "product_types_public.$listType.$language",
+                is_array($productTypes->productTypesWithPublicNames) ? $productTypes->productTypesWithPublicNames : [],
+                $cacheTtl,
+                ['admin_product_types']
+            );
 
             return $productTypesList;
         } catch (FilesystemException $e) {

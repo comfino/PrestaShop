@@ -1,3 +1,6 @@
+4.5.0
+ - FN-15236 Order cancellations are retried automatically when ComfinoPay is temporarily unreachable, with a diagnostics view of the connection, waiting cancellations and module file consistency, and a back office notice when cancellations are on hold. Masked API key fields, the payment option hidden while ComfinoPay does not answer, a more stable payment window in one-page checkouts, a checkout label built from up to two financing offer names, a standalone-calculator widget mode, a shopper journey statistics switch, predefined messages on the payment error page, no module version revealed to requests that fail authorization, orders placed only from the shop's own checkout, custom CSS addresses limited to the shop's own HTTPS domain, cleanup of files left by older versions, the financing offer of an order checked against the offers for its amount with every change noted on the order, and fixes for PrestaShop 9 prices and lost status updates.
+
 4.4.1
  - Direct redirect mode state is now sent with the order, so ComfinoPay can report it reliably.
  - Error-logging token refresh no longer repeats on every request after a failed or short-lived token claim, and no invalid token is sent to the checkout when it is unavailable.

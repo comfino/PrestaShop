@@ -37,11 +37,11 @@ if (!defined('COMFINO_MODULE_NAME')) {
 }
 
 if (!defined('COMFINO_VERSION')) {
-    define('COMFINO_VERSION', '4.4.1');
+    define('COMFINO_VERSION', '4.5.0');
 }
 
 if (!defined('COMFINO_BUILD_TS')) {
-    define('COMFINO_BUILD_TS', 1794930302);
+    define('COMFINO_BUILD_TS', 1795858435);
 }
 
 /* Notice: source code of this script MUST be compatible with PHP 5.6 syntax. */
@@ -55,7 +55,7 @@ class Comfino extends PaymentModule
     {
         $this->name = 'comfino';
         $this->tab = 'payments_gateways';
-        $this->version = '4.4.1';
+        $this->version = '4.5.0';
         $this->author = 'ComfinoPay';
         $this->module_key = '3d3e14c65281e816da083e34491d5a7f';
 
@@ -73,6 +73,7 @@ class Comfino extends PaymentModule
             'payment',
             'paywallitemdetails',
             'paywalltoken',
+            'processqueue',
             'selection',
             'transactionstatus',
             'widgetsession',
@@ -253,6 +254,32 @@ class Comfino extends PaymentModule
     }
 
     /**
+     * Cron task of the PrestaShop "Cron tasks manager" module: sends the queued requests that are due (order
+     * cancellations ComfinoPay could not be reached for).
+     *
+     * @return void
+     */
+    public function hookActionCronJob()
+    {
+        if (!class_exists('Comfino\Main')) {
+            return;
+        }
+
+        Comfino\Main::init();
+        Comfino\Queue\QueueBootstrap::drainQuietly();
+    }
+
+    /**
+     * How often the "Cron tasks manager" module runs hookActionCronJob(): every hour (-1 means "every").
+     *
+     * @return array
+     */
+    public function getCronFrequency()
+    {
+        return ['hour' => -1, 'day' => -1, 'month' => -1, 'day_of_week' => -1];
+    }
+
+    /**
      * Page header section renderer for cart and product pages.
      *
      * @return string|void
@@ -289,8 +316,9 @@ class Comfino extends PaymentModule
             }
 
             /* Product-page widget via the CDN product widget script: emit the JSON config block in the page header, then
-               the loader that fetches the per-visitor values (track ID, logging token) from an uncached endpoint, merges
-               them into the config and only then loads the widget script. The page may be served from a full-page cache. */
+               the script itself. The script fetches the per-visitor values (track ID, logging token, price...) from the
+               uncached endpoint named by `sessionUrl` in the config and merges them in. The page may be served from a
+               full-page cache. */
             $configElement = Comfino\View\FrontendManager::renderWidgetConfigElement((int) $product->id);
 
             if ($configElement === '') {
@@ -298,8 +326,8 @@ class Comfino extends PaymentModule
             }
 
             Comfino\Main::addScriptLink(
-                'comfino-widget-loader',
-                Comfino\View\FrontendManager::getLocalScriptUrl('widget-loader.js'),
+                'comfino-widget',
+                Comfino\Configuration\ConfigManager::getProductWidgetScriptUrl(),
                 'bottom',
                 'defer'
             );
@@ -428,7 +456,8 @@ class Comfino extends PaymentModule
             return '';
         }
 
-        return Comfino\View\FrontendManager::displayGithubVersionNotice($this);
+        return Comfino\View\FrontendManager::displayQueuePauseNotice($this) .
+            Comfino\View\FrontendManager::displayGithubVersionNotice($this);
     }
 
     /**
