@@ -49,6 +49,9 @@ class StatusManager
 
     public const DEFAULT_FORBIDDEN_STATUSES = [self::STATUS_RESIGN];
 
+    /**
+     * @var array<string, self>
+     */
     private static $instances = [];
 
     /**

@@ -102,6 +102,9 @@ final class ErrorLogger extends Logger
      */
     private static $logger;
 
+    /**
+     * @var callable|null
+     */
     private $previousExceptionHandler = null;
 
     /**
@@ -538,7 +541,7 @@ final class ErrorLogger extends Logger
     }
 
     /**
-     * @return array<string,
+     * @return array<string, mixed>
      */
     private function extractCallerContext(): array
     {
@@ -554,6 +557,7 @@ final class ErrorLogger extends Logger
     }
 
     /**
+     * @param array<string, mixed> $context
      * @return string
      */
     private function formatContext(array $context): string

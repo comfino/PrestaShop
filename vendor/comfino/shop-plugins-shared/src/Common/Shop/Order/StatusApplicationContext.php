@@ -10,7 +10,9 @@ final class StatusApplicationContext
      * @var string
      */
     private $scope = '';
-    
+    /**
+     * @var array<string, self>
+     */
     private static $instances = [];
 
     /**
@@ -72,6 +74,7 @@ final class StatusApplicationContext
 
     /**
      * @template T
+     * @param callable(): T $callback
      * @return T
      */
     public function apply(callable $callback)
