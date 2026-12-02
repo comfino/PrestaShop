@@ -143,7 +143,6 @@ $_MODULE['<{comfino}prestashop>update-notice_b34ba6d6a4db4649809e96f903a80935'] 
 $_MODULE['<{comfino}prestashop>update-notice_9c9b095dc4c36779b3da0f4fb4ba1f2e'] = 'Dostępna jest nowa wersja modułu płatności ComfinoPay!';
 $_MODULE['<{comfino}prestashop>update-notice_011fedf4050817b8826f95a53d9555b2'] = 'Aktualna wersja';
 $_MODULE['<{comfino}prestashop>update-notice_275e590cc57b619e7c4d9a82d3278394'] = 'Nowa wersja';
-$_MODULE['<{comfino}prestashop>update-notice_d8b5ccfca0da7396ddd16084d27aac3d'] = 'Zobacz notatki dotyczące wydania w serwisie GitHub';
 
 $_MODULE['<{comfino}prestashop>comfino_ab6340c9c3cff00bd1d580ba07cb8283'] = 'Reset modułu';
 
@@ -279,3 +278,20 @@ $_MODULE['<{comfino}prestashop>comfino_565f2e8340f262e5e5052783693105f6'] = 'Wyb
 $_MODULE['<{comfino}prestashop>comfino_db9c54245a351b42db69a76fb7a53b18'] = 'Wybrany rodzaj finansowania nie jest oferowany dla kwoty zamówienia, dlatego użyto innej oferty.';
 $_MODULE['<{comfino}prestashop>comfino_7a1e713672b76c877ce2e3823283ace6'] = 'Wybór nie dotarł razem z zamówieniem, dlatego użyto wcześniejszego wyboru klienta.';
 $_MODULE['<{comfino}prestashop>comfino_d048a90ba08a85bad862a6fa9037ae02'] = 'Z zamówieniem nie dotarł żaden poprawny wybór, dlatego użyto domyślnej oferty finansowania.';
+$_MODULE['<{comfino}prestashop>comfino_ac4cdbcc642e0b3950ace744c1f91f0b'] = 'Zgoda klientów na statystyki';
+$_MODULE['<{comfino}prestashop>comfino_321b4d60deca3bca61453132e61ac6e5'] = 'Wyświetla pole wyboru ComfinoPay obok widgetu i metody płatności ComfinoPay, w którym klienci sami zezwalają na statystyki ścieżki klienta lub ich odmawiają. Działa tylko przy włączonych statystykach ścieżki klienta. Pozostaw wyłączone, jeśli sklep ma własny baner zgód na pliki cookie, który przekazuje decyzję do ComfinoPay: jego odpowiedź ma zawsze pierwszeństwo i ukrywa pole wyboru.';
+$_MODULE['<{comfino}prestashop>payment_4e0eec1df102bfc40e1fc2e8411daaec'] = 'Wybór oferty finansowania nastąpi po przejściu do serwisu ComfinoPay.';
+$_MODULE['<{comfino}prestashop>comfino_b2126501911596f97cb853ac4a113f96'] = 'Nie udało się wczytać okna płatności ComfinoPay u klienta, dlatego użyto domyślnej oferty finansowania. Klient wybiera ofertę na stronach ComfinoPay.';
+$_MODULE['<{comfino}prestashop>queue-status_6cc9e9bc2a89d6ae17a66f451fe30236'] = 'Zegar sklepu w porównaniu z ComfinoPay';
+$_MODULE['<{comfino}prestashop>queue-status_56cbda044f17bf6aff3f7299de00fb5e'] = 'zmierzono:';
+$_MODULE['<{comfino}prestashop>queue-status_806ee119a676a4b58f4298bef4b6d4aa'] = 'Zegar serwera sklepu jest ustawiony nieprawidłowo. Okno płatności ComfinoPay może się nie wczytywać, dopóki czas serwera nie zostanie poprawiony.';
+$_MODULE['<{comfino}prestashop>comfino_1ef5b0363cc70f615b7586b3533f2ce3'] = 'Nie udało się odinstalować modułu. Szczegóły znajdują się w Parametry zaawansowane > Logi.';
+$_MODULE['<{comfino}prestashop>comfino_5b55d8c2120a539f1a2ebe2146b7aea9'] = 'ComfinoPay: zamówienie nie zostało oznaczone jako opłacone, ponieważ kwoty się różnią. Kwota wysłana do ComfinoPay: %s. Kwota zamówienia obecnie: %s. Kwota zgłoszona przez ComfinoPay: %s. Sprawdź zamówienie przed jego wysyłką.';
+$_MODULE['<{comfino}prestashop>comfino_06d234c12ec609d8f79293105a574972'] = 'nie zapisano';
+$_MODULE['<{comfino}prestashop>update-notice_59a9af0d2a61bf2c4106ec19e963e59f'] = 'Zaktualizuj moduł w Moduły > Menedżer modułów.';
+$_MODULE['<{comfino}prestashop>update-notice_b2ef99d565ed6bf68b30ca85d6ea6225'] = 'Zobacz notatki dotyczące wydania';
+$_MODULE['<{comfino}prestashop>update-row_08c703afa8c9adfa32f836f9f7b8049b'] = 'Najnowsza dostępna wersja';
+$_MODULE['<{comfino}prestashop>update-row_2480ea46e396a2d0c9328b26672c6355'] = 'zaktualizuj w Moduły > Menedżer modułów';
+$_MODULE['<{comfino}prestashop>update-row_b2ef99d565ed6bf68b30ca85d6ea6225'] = 'Zobacz notatki dotyczące wydania';
+$_MODULE['<{comfino}prestashop>update-row_a36e0009518b56341f9d60397564a91a'] = 'aktualna';
+$_MODULE['<{comfino}prestashop>update-row_712bd563f4ec14a3e9f63cd426a8f515'] = 'Ostatnio sprawdzono';

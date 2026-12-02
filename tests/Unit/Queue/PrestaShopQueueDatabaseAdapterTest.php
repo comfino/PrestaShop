@@ -39,20 +39,6 @@ use PHPUnit\Framework\TestCase;
  */
 class PrestaShopQueueDatabaseAdapterTest extends TestCase
 {
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testTableName()
     {
         $this->assertSame('ps_comfino_request_queue', (new PrestaShopQueueDatabaseAdapter())->tableName());
@@ -147,5 +133,19 @@ class PrestaShopQueueDatabaseAdapterTest extends TestCase
         $this->assertRegExp('/, 1, /', $sql);
         $this->assertContains('1700000060', $sql);
         $this->assertLessThan(1100, strlen($sql));
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 }

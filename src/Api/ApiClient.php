@@ -97,6 +97,77 @@ final class ApiClient
     }
 
     /**
+     * Pins this instance's trackId to the checkout-scoped cookie value, so a checkout-page paywall render and the
+     * later separate order-create request share the same trackId. Checkout-only: never call this from product-page
+     * rendering, where a fresh trackId per page load is still correct behavior.
+     *
+     * When the merchant enabled statistics consent, a valid SDK-owned journey cookie (set only with the shopper's
+     * analytics consent) takes precedence, so product-page widget events and checkout share one trackId. The journey
+     * cookie is never read with the setting off, and never written here.
+     *
+     * A valid track ID sent with the place-order request by the frontend SDK (the one of the paywall events, see
+     * TRACK_ID_REQUEST_FIELD) wins over both cookies: the SDK clears the journey cookie when the payment starts, and
+     * the checkout cookie may be missing or expired by then.
+     *
+     * @param string $submittedTrackId Track ID from the place-order request, empty when the request has none
+     *
+     * @return void
+     */
+    public static function pinCheckoutTrackId(string $submittedTrackId = ''): void
+    {
+        $client = self::getInstance();
+
+        if (preg_match(self::CHECKOUT_TRACK_ID_PATTERN, $submittedTrackId) === 1) {
+            $client->setTrackId($submittedTrackId);
+        } elseif (ConfigManager::getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT') &&
+            self::isValidTrackIdCookie(self::JOURNEY_TRACK_ID_COOKIE)
+        ) {
+            $client->setTrackId($_COOKIE[self::JOURNEY_TRACK_ID_COOKIE]);
+        } elseif (self::isValidTrackIdCookie(self::CHECKOUT_TRACK_ID_COOKIE)) {
+            $client->setTrackId($_COOKIE[self::CHECKOUT_TRACK_ID_COOKIE]);
+        }
+
+        self::writeCheckoutTrackIdCookie($client->getTrackId(), time() + self::CHECKOUT_TRACK_ID_COOKIE_TTL);
+    }
+
+    /**
+     * Releases the checkout-scoped trackId after the order was created with it, so the next checkout of the same
+     * browser (a retry after a failed or canceled payment, another order within the cookie lifetime) starts a new
+     * journey instead of reusing the trackId of the finished one.
+     *
+     * The SDK-owned journey cookie is not touched here: the SDK clears it itself when the payment starts.
+     */
+    public static function releaseCheckoutTrackId(): void
+    {
+        unset($_COOKIE[self::CHECKOUT_TRACK_ID_COOKIE]);
+
+        self::writeCheckoutTrackIdCookie('', time() - 3600);
+    }
+
+    public static function processApiError(
+        string $errorPrefix,
+        \Throwable $exception,
+        string $context = OperationContext::ApiCommunication
+    ): array {
+        // A timeout, connection error, 429 or 5xx counts toward the circuit that withdraws the payment option.
+        ApiHealth::recordFailure($exception);
+
+        return self::handleApiError($errorPrefix, $exception, $context);
+    }
+
+    /**
+     * Logs and reports an API error like processApiError(), without counting it toward the circuit: for failures that
+     * do not describe the API's current state, such as a queued request given up after its last attempt.
+     */
+    public static function reportApiError(
+        string $errorPrefix,
+        \Throwable $exception,
+        string $context = OperationContext::ApiCommunication
+    ): void {
+        self::handleApiError($errorPrefix, $exception, $context);
+    }
+
+    /**
      * Fills in the credentials not given, from the current shop context.
      *
      * @return array{0: bool, 1: string|null}
@@ -190,54 +261,6 @@ final class ApiClient
     }
 
     /**
-     * Pins this instance's trackId to the checkout-scoped cookie value, so a checkout-page paywall render and the
-     * later separate order-create request share the same trackId. Checkout-only: never call this from product-page
-     * rendering, where a fresh trackId per page load is still correct behavior.
-     *
-     * When the merchant enabled statistics consent, a valid SDK-owned journey cookie (set only with the shopper's
-     * analytics consent) takes precedence, so product-page widget events and checkout share one trackId. The journey
-     * cookie is never read with the setting off, and never written here.
-     *
-     * A valid track ID sent with the place-order request by the frontend SDK (the one of the paywall events, see
-     * TRACK_ID_REQUEST_FIELD) wins over both cookies: the SDK clears the journey cookie when the payment starts, and
-     * the checkout cookie may be missing or expired by then.
-     *
-     * @param string $submittedTrackId Track ID from the place-order request, empty when the request has none
-     *
-     * @return void
-     */
-    public static function pinCheckoutTrackId(string $submittedTrackId = ''): void
-    {
-        $client = self::getInstance();
-
-        if (preg_match(self::CHECKOUT_TRACK_ID_PATTERN, $submittedTrackId) === 1) {
-            $client->setTrackId($submittedTrackId);
-        } elseif (ConfigManager::getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT') &&
-            self::isValidTrackIdCookie(self::JOURNEY_TRACK_ID_COOKIE)
-        ) {
-            $client->setTrackId($_COOKIE[self::JOURNEY_TRACK_ID_COOKIE]);
-        } elseif (self::isValidTrackIdCookie(self::CHECKOUT_TRACK_ID_COOKIE)) {
-            $client->setTrackId($_COOKIE[self::CHECKOUT_TRACK_ID_COOKIE]);
-        }
-
-        self::writeCheckoutTrackIdCookie($client->getTrackId(), time() + self::CHECKOUT_TRACK_ID_COOKIE_TTL);
-    }
-
-    /**
-     * Releases the checkout-scoped trackId after the order was created with it, so the next checkout of the same
-     * browser (a retry after a failed or canceled payment, another order within the cookie lifetime) starts a new
-     * journey instead of reusing the trackId of the finished one.
-     *
-     * The SDK-owned journey cookie is not touched here: the SDK clears it itself when the payment starts.
-     */
-    public static function releaseCheckoutTrackId(): void
-    {
-        unset($_COOKIE[self::CHECKOUT_TRACK_ID_COOKIE]);
-
-        self::writeCheckoutTrackIdCookie('', time() - 3600);
-    }
-
-    /**
      * Writes the checkout trackId cookie (an expiry in the past deletes it).
      */
     private static function writeCheckoutTrackIdCookie(string $value, int $expires): void
@@ -272,29 +295,6 @@ final class ApiClient
                 true
             );
         }
-    }
-
-    public static function processApiError(
-        string $errorPrefix,
-        \Throwable $exception,
-        string $context = OperationContext::ApiCommunication
-    ): array {
-        // A timeout, connection error, 429 or 5xx counts toward the circuit that withdraws the payment option.
-        ApiHealth::recordFailure($exception);
-
-        return self::handleApiError($errorPrefix, $exception, $context);
-    }
-
-    /**
-     * Logs and reports an API error like processApiError(), without counting it toward the circuit: for failures that
-     * do not describe the API's current state, such as a queued request given up after its last attempt.
-     */
-    public static function reportApiError(
-        string $errorPrefix,
-        \Throwable $exception,
-        string $context = OperationContext::ApiCommunication
-    ): void {
-        self::handleApiError($errorPrefix, $exception, $context);
     }
 
     /**

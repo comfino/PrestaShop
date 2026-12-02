@@ -29,10 +29,17 @@ namespace Comfino\Order;
 use Comfino\Api\Exception\NotFound;
 use Comfino\Api\Exception\RequestValidationError;
 use Comfino\Api\Exception\ServiceUnavailable;
+use Comfino\Common\Shop\Order\OrderSnapshot;
+use Comfino\Common\Shop\Order\OrderSnapshotProviderInterface;
+use Comfino\Common\Shop\Order\StatusApplicationContext;
 use Comfino\Common\Shop\Order\StatusManager;
 use Comfino\Common\Shop\OrderStatusAdapterInterface;
 use Comfino\Configuration\ConfigManager;
 use Comfino\DebugLogger;
+use Comfino\ErrorLogger;
+use Comfino\Extended\Api\Dto\Plugin\ErrorCategory;
+use Comfino\Extended\Api\Dto\Plugin\OperationContext;
+use Comfino\Main;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -56,8 +63,24 @@ if (!defined('_PS_VERSION_')) {
  * 4. Applies custom status if not already in history.
  * 5. Maps to standard PrestaShop status and applies if configured.
  */
-class StatusAdapter implements OrderStatusAdapterInterface
+class StatusAdapter implements OrderStatusAdapterInterface, OrderSnapshotProviderInterface
 {
+    /** @var callable|null function (string $code, string $message): void */
+    private $mismatchReporter;
+
+    /** @var callable|null function (string $text): string */
+    private $translate;
+
+    /**
+     * @param callable|null $mismatchReporter Sends an amount mismatch report (code, message); ComfinoPay error reporting by default
+     * @param callable|null $translate Translates a module string; the module's translations by default
+     */
+    public function __construct(?callable $mismatchReporter = null, ?callable $translate = null)
+    {
+        $this->mismatchReporter = $mismatchReporter;
+        $this->translate = $translate;
+    }
+
     /**
      * Updates PrestaShop order status based on ComfinoPay payment status.
      *
@@ -88,36 +111,8 @@ class StatusAdapter implements OrderStatusAdapterInterface
             ['orderId' => $orderId, 'status' => $status]
         );
 
-        // Determine if orderId is numeric (legacy) or reference (new).
         $isNumericId = is_numeric($orderId) && ctype_digit((string) $orderId);
-
-        if ($isNumericId) {
-            // Legacy path: Load by numeric ID.
-            try {
-                $order = new \Order((int) $orderId);
-            } catch (\PrestaShopDatabaseException|\PrestaShopException $e) {
-                throw new ServiceUnavailable("Order $orderId loading error.", $e->getCode(), $e);
-            }
-        } else {
-            // New path: Load by reference using PrestaShopCollection.
-            try {
-                $orderCollection = new \PrestaShopCollection('Order');
-                $orderCollection->where('reference', '=', $orderId)->where('module', '=', COMFINO_MODULE_NAME);
-            } catch (\PrestaShopException $e) {
-                throw new ServiceUnavailable("Order \"$orderId\" loading error.", $e->getCode(), $e);
-            }
-
-            $order = $orderCollection->getFirst();
-        }
-
-        if (!\Validate::isLoadedObject($order)) {
-            throw new NotFound(sprintf('Order not found by %s: %s', $isNumericId ? 'id' : 'reference', $orderId));
-        }
-
-        if ($order->module !== COMFINO_MODULE_NAME) {
-            // Process orders paid by ComfinoPay only.
-            throw new RequestValidationError("Order $orderId is not a valid ComfinoPay order.");
-        }
+        $order = $this->loadOrder($orderId);
 
         $inputStatus = \Tools::strtoupper($status);
 
@@ -135,6 +130,11 @@ class StatusAdapter implements OrderStatusAdapterInterface
         if (in_array($inputStatus, StatusManager::STATUSES, true)) {
             $customStatusNew = "COMFINO_$inputStatus";
         } else {
+            return;
+        }
+
+        if ($inputStatus === StatusManager::STATUS_ACCEPTED && !$this->amountsMatch($order)) {
+            // The order stays in its current state; the notification is still answered with success.
             return;
         }
 
@@ -169,5 +169,187 @@ class StatusAdapter implements OrderStatusAdapterInterface
                 $order->setCurrentState($newInternalStatusId);
             }
         }
+    }
+
+    /**
+     * Cart, totals and the stored financing offer of the order, answered to a status notification.
+     *
+     * @param string|int $externalId Order identifier - either numeric ID or reference string
+     *
+     * @throws \PrestaShopDatabaseException
+     * @throws \PrestaShopException
+     */
+    public function getOrderSnapshot($externalId): ?OrderSnapshot
+    {
+        $order = $this->loadOrder($externalId);
+
+        $cart = OrderManager::getShopCartFromOrder($order, 0);
+        $record = OrderRecord::get((int) $order->id);
+        $currency = new \Currency((int) $order->id_currency);
+        $state = new \OrderState((int) $order->getCurrentState(), (int) \Configuration::get('PS_LANG_DEFAULT'));
+
+        return new OrderSnapshot(
+            $cart,
+            self::toGrosze($order->total_paid),
+            (string) $currency->iso_code,
+            $record !== null && $record['loan_type'] !== '' ? $record['loan_type'] : null,
+            $record !== null && $record['loan_term'] > 0 ? $record['loan_term'] : null,
+            is_string($state->name) && $state->name !== '' ? $state->name : null
+        );
+    }
+
+    /**
+     * Loads a ComfinoPay order by numeric ID (legacy) or by reference.
+     *
+     * @param string|int $orderId
+     *
+     * @throws NotFound If the order is not found
+     * @throws RequestValidationError If the order was not paid with ComfinoPay
+     * @throws ServiceUnavailable If a database error occurs
+     */
+    private function loadOrder($orderId): \Order
+    {
+        $isNumericId = is_numeric($orderId) && ctype_digit((string) $orderId);
+
+        if ($isNumericId) {
+            // Legacy path: Load by numeric ID.
+            try {
+                $order = new \Order((int) $orderId);
+            } catch (\PrestaShopDatabaseException|\PrestaShopException $e) {
+                throw new ServiceUnavailable("Order $orderId loading error.", $e->getCode(), $e);
+            }
+        } else {
+            // New path: Load by reference using PrestaShopCollection.
+            try {
+                $orderCollection = new \PrestaShopCollection('Order');
+                $orderCollection->where('reference', '=', $orderId)->where('module', '=', COMFINO_MODULE_NAME);
+            } catch (\PrestaShopException $e) {
+                throw new ServiceUnavailable("Order \"$orderId\" loading error.", $e->getCode(), $e);
+            }
+
+            $order = $orderCollection->getFirst();
+        }
+
+        if (!\Validate::isLoadedObject($order)) {
+            throw new NotFound(sprintf('Order not found by %s: %s', $isNumericId ? 'id' : 'reference', $orderId));
+        }
+
+        if ($order->module !== COMFINO_MODULE_NAME) {
+            // Process orders paid by ComfinoPay only.
+            throw new RequestValidationError("Order $orderId is not a valid ComfinoPay order.");
+        }
+
+        return $order;
+    }
+
+    /**
+     * Checks the amounts before the order is marked paid (see AmountCheck). On a mismatch the order is left as it
+     * is, a private message names both amounts and one report per order goes to ComfinoPay.
+     */
+    private function amountsMatch(\Order $order): bool
+    {
+        $record = OrderRecord::get((int) $order->id);
+        $notification = StatusApplicationContext::forScope(ConfigManager::getCurrentScope())->getNotificationData();
+        $currency = (string) (new \Currency((int) $order->id_currency))->iso_code;
+        $total = self::toGrosze($order->total_paid);
+        $checkSince = (int) \Configuration::getGlobalValue(AmountCheck::OPTION_SINCE);
+        $placedAt = strtotime((string) $order->date_add);
+
+        $result = AmountCheck::evaluate(
+            $record['loan_amount'] ?? null,
+            $total,
+            $notification !== null ? $notification->orderAmount : null,
+            $notification !== null ? $notification->currency : null,
+            $currency,
+            $checkSince > 0 && $placedAt !== false && $placedAt >= $checkSince,
+            $checkSince > 0
+        );
+
+        if ($result['ok']) {
+            if (!$result['checked']) {
+                DebugLogger::logEvent('[ORDER_STATUS_UPDATE]', 'Amount check skipped: order amount not recorded.', ['orderId' => $order->id]);
+            }
+
+            return true;
+        }
+
+        DebugLogger::logEvent('[ORDER_STATUS_UPDATE]', 'Amount mismatch: the order is not marked paid.', [
+            'orderId' => $order->id,
+            'sent' => $record['loan_amount'] ?? null,
+            'total' => $total,
+            'orderAmount' => $notification !== null ? $notification->orderAmount : null,
+        ]);
+
+        if ($record === null) {
+            // An order the check applies to but without a row (the write failed): the report below is still due once.
+            OrderRecord::save((int) $order->id, '', 0, null);
+            $record = ['loan_type' => '', 'loan_term' => 0, 'loan_amount' => null, 'amount_mismatch_reported_at' => null];
+        }
+
+        if ($record !== null && $record['amount_mismatch_reported_at'] === null) {
+            $this->addOrderMessage($order, AmountCheck::getOrderMessage(
+                $record['loan_amount'],
+                $total,
+                $notification !== null ? $notification->orderAmount : null,
+                $currency,
+                $this->translate ?? [Main::class, 'translate']
+            ));
+
+            $this->reportMismatch($order, $record['loan_amount'], $total, $notification, $currency);
+            OrderRecord::markMismatchReported((int) $order->id);
+        }
+
+        return false;
+    }
+
+    private function addOrderMessage(\Order $order, string $text): void
+    {
+        try {
+            $message = new \Message();
+            $message->message = $text;
+            $message->id_cart = (int) $order->id_cart;
+            $message->id_customer = (int) $order->id_customer;
+            $message->id_order = (int) $order->id;
+            $message->private = 1;
+            $message->add();
+        } catch (\Throwable $e) {
+            // The report and the debug log still carry the amounts.
+        }
+    }
+
+    private function reportMismatch(\Order $order, ?int $sent, int $total, $notification, string $currency): void
+    {
+        $message = AmountCheck::getReportMessage(
+            (string) ($order->reference !== '' && $order->reference !== null ? $order->reference : $order->id),
+            $sent,
+            $total,
+            $notification !== null ? $notification->orderAmount : null,
+            $currency
+        );
+
+        try {
+            if ($this->mismatchReporter !== null) {
+                ($this->mismatchReporter)(AmountCheck::REPORT_CODE, $message);
+
+                return;
+            }
+
+            ErrorLogger::sendWarning(
+                ErrorCategory::ValidationError,
+                OperationContext::OrderStatusChange,
+                AmountCheck::REPORT_CODE,
+                $message
+            );
+        } catch (\Throwable $e) {
+            // Reporting is best-effort.
+        }
+    }
+
+    /**
+     * @param float|string|int $amount
+     */
+    private static function toGrosze($amount): int
+    {
+        return (int) round(round((float) $amount, 2) * 100);
     }
 }

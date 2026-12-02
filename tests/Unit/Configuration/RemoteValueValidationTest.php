@@ -36,20 +36,6 @@ use PHPUnit\Framework\TestCase;
  */
 class RemoteValueValidationTest extends TestCase
 {
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testInvalidStatusMapEntriesAreDroppedOnWrite()
     {
         ConfigManager::save(['COMFINO_STATUS_MAP' => json_encode([
@@ -97,5 +83,19 @@ class RemoteValueValidationTest extends TestCase
         foreach (['COMFINO_DEBUG', 'COMFINO_SERVICE_MODE', 'COMFINO_IS_SANDBOX', 'COMFINO_DEV_ENV_VARS'] as $name) {
             $this->assertTrue(\Configuration::get($name), $name);
         }
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 }

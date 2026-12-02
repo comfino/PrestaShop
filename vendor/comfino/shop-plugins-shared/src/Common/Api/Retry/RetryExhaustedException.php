@@ -65,33 +65,6 @@ class RetryExhaustedException extends \RuntimeException
     }
 
     /**
-     * @return string
-     */
-    private function buildMessage(): string
-    {
-        $parts = [
-            sprintf('Request failed after %d attempt(s)', $this->attemptCount),
-        ];
-
-        if ($this->lastTimeoutConfig !== null) {
-            $parts[] = sprintf(
-                'Final timeouts: connection=%ds, transfer=%ds',
-                $this->lastTimeoutConfig->connectionTimeout,
-                $this->lastTimeoutConfig->transferTimeout
-            );
-        }
-
-        if ($this->originalError !== null) {
-            $parts[] = sprintf(
-                'Original error: %s',
-                $this->originalError->getMessage()
-            );
-        }
-
-        return implode('. ', $parts) . '.';
-    }
-
-    /**
      * @param \Throwable|null $originalError
      * @param int $attemptCount
      * @param TimeoutConfig|null $lastTimeoutConfig
@@ -120,6 +93,14 @@ class RetryExhaustedException extends \RuntimeException
     }
 
     /**
+     * @return string|null
+     */
+    public function getRequestUri(): ?string
+    {
+        return $this->requestUri;
+    }
+
+    /**
      * @var string|null
      */
     private $requestUri;
@@ -132,16 +113,35 @@ class RetryExhaustedException extends \RuntimeException
     /**
      * @return string|null
      */
-    public function getRequestUri(): ?string
-    {
-        return $this->requestUri;
-    }
-
-    /**
-     * @return string|null
-     */
     public function getRequestBody(): ?string
     {
         return $this->requestBody;
+    }
+
+    /**
+     * @return string
+     */
+    private function buildMessage(): string
+    {
+        $parts = [
+            sprintf('Request failed after %d attempt(s)', $this->attemptCount),
+        ];
+
+        if ($this->lastTimeoutConfig !== null) {
+            $parts[] = sprintf(
+                'Final timeouts: connection=%ds, transfer=%ds',
+                $this->lastTimeoutConfig->connectionTimeout,
+                $this->lastTimeoutConfig->transferTimeout
+            );
+        }
+
+        if ($this->originalError !== null) {
+            $parts[] = sprintf(
+                'Original error: %s',
+                $this->originalError->getMessage()
+            );
+        }
+
+        return implode('. ', $parts) . '.';
     }
 }

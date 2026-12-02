@@ -29,16 +29,21 @@ namespace Comfino;
 use Comfino;
 use Comfino\Api\ApiClient;
 use Comfino\Api\ApiHealth;
+use Comfino\Api\ClockOffset;
 use Comfino\Api\ApiService;
 use Comfino\Common\Backend\FileUtils;
 use Comfino\Configuration\ConfigManager;
 use Comfino\Configuration\SettingsManager;
 use Comfino\Extended\Api\Dto\Plugin\OperationContext;
 use Comfino\FinancialProduct\ProductTypesListTypeEnum;
+use Comfino\Order\AmountCheck;
 use Comfino\Order\OrderManager;
+use Comfino\Order\OrderRecord;
 use Comfino\Order\ShopStatusManager;
 use Comfino\PluginShared\CacheManager;
+use Comfino\Sdk\SdkAvailability;
 use Comfino\Queue\QueueBootstrap;
+use Comfino\Update\UpdateNoticeLog;
 use Comfino\Extended\Auth\PaywallAuthTokenGenerator;
 use Comfino\View\FrontendManager;
 use Comfino\View\PaywallCartSerializer;
@@ -124,6 +129,12 @@ final class Main
 
         // A missing table only disables the retries: cancellations are then sent directly.
         $resultStats['operations'][] = ['name' => 'queue_table_created', 'success' => QueueBootstrap::createTable()];
+        $resultStats['operations'][] = ['name' => 'order_table_created', 'success' => OrderRecord::createTable()];
+
+        // Orders placed from now on carry a recorded amount, so the amount check applies to all of them.
+        if (!\Configuration::hasKey(AmountCheck::OPTION_SINCE, null, 0, 0)) {
+            \Configuration::updateGlobalValue(AmountCheck::OPTION_SINCE, (string) time());
+        }
 
         $customStatusStats = ShopStatusManager::addCustomOrderStatuses($module);
         $resultStats = array_merge($resultStats, array_diff_key($customStatusStats, ['operations' => []]));
@@ -140,10 +151,15 @@ final class Main
             && $resultStats['hooks_failed'] === 0;
     }
 
+    /**
+     * Removes the module's data and statuses. Every step runs even when an earlier one failed: the caller removes the
+     * module itself afterward, so a failure here must never leave the module half-removed. The outcome goes to the
+     * PrestaShop log (Advanced Parameters > Logs), which outlives the module files.
+     *
+     * @return bool True when every step succeeded
+     */
     public static function uninstall(\Comfino $module): bool
     {
-        ErrorLogger::init();
-
         $resultStats = [
             'statuses_removed' => 0,
             'statuses_updated' => 0,
@@ -154,89 +170,81 @@ final class Main
             'operations' => [],
         ];
 
+        /* The removal notice goes first, while the API key is still stored, and only when the service was configured:
+           ComfinoPay is not contacted before a key is entered. */
+        if (ConfigManager::hasApiKey()) {
+            try {
+                $notified = ApiClient::getInstance()->notifyPluginRemoval();
+            } catch (\Throwable $e) {
+                $notified = false;
+            }
+
+            $resultStats['operations'][] = ['name' => 'uninstall_notification_sent', 'success' => $notified];
+        } else {
+            $resultStats['operations'][] = ['name' => 'uninstall_notification_skipped_no_key', 'success' => true];
+        }
+
+        try {
+            $customStatusStats = ShopStatusManager::removeCustomOrderStatuses();
+            $resultStats = array_merge($resultStats, array_diff_key($customStatusStats, ['operations' => []]));
+            $resultStats['operations'] = array_merge($resultStats['operations'], $customStatusStats['operations']);
+        } catch (\Throwable $e) {
+            $resultStats['statuses_remove_failed'] = 1;
+            $resultStats['operations'][] = ['name' => 'custom_order_statuses_remove', 'success' => false];
+        }
+
         $resultStats['operations'][] = [
-            'name' => 'hooks_registration',
-            'success' => $resultStats['hooks_failed'] === 0,
-            'registered' => $resultStats['hooks_registered'],
-            'failed' => $resultStats['hooks_failed'],
+            'name' => 'configuration_options_delete',
+            'success' => ConfigManager::deleteConfigurationValues(),
         ];
 
-        if (ConfigManager::deleteConfigurationValues()) {
-            $resultStats['operations'][] = ['name' => 'configuration_options_delete', 'success' => true];
-        } else {
-            $resultStats['operations'][] = ['name' => 'configuration_options_delete', 'success' => false];
+        try {
+            $hookStats = self::unregisterHooks($module);
+            $resultStats = array_merge($resultStats, array_diff_key($hookStats, ['operations' => []]));
+            $resultStats['operations'] = array_merge($resultStats['operations'], $hookStats['operations']);
+        } catch (\Throwable $e) {
+            $resultStats['hooks_failed'] = 1;
+            $resultStats['operations'][] = ['name' => 'hooks_unregistration', 'success' => false];
         }
 
-        $customStatusStats = ShopStatusManager::removeCustomOrderStatuses();
-        $resultStats = array_merge($resultStats, array_diff_key($customStatusStats, ['operations' => []]));
-        $resultStats['operations'] = array_merge($resultStats['operations'], $customStatusStats['operations']);
-
-        $hookStats = self::unregisterHooks($module);
-        $resultStats = array_merge($resultStats, array_diff_key($hookStats, ['operations' => []]));
-        $resultStats['operations'] = array_merge($resultStats['operations'], $hookStats['operations']);
-
-        if (ApiClient::getInstance()->notifyPluginRemoval()) {
-            $resultStats['operations'][] = ['name' => 'uninstall_notification_sent' , 'success' => true];
-        } else {
-            $resultStats['operations'][] = ['name' => 'uninstall_notification_sent' , 'success' => false];
-        }
-
-        // Data minimization: nothing the module collected stays behind (logs, cache, update notice state, queue).
+        // Data minimization: nothing the module collected stays behind (logs, cache, update notice state, tables).
         $resultStats['operations'][] = ['name' => 'module_data_removal', 'success' => self::removeModuleData()];
         $resultStats['operations'][] = ['name' => 'queue_table_dropped', 'success' => QueueBootstrap::dropTable()];
+        $resultStats['operations'][] = ['name' => 'order_table_dropped', 'success' => OrderRecord::dropTable()];
 
-        return $resultStats['statuses_remove_failed'] === 0 &&
-            $resultStats['statuses_update_failed'] === 0 &&
-            $resultStats['hooks_failed'] === 0;
+        $failedOperations = [];
+
+        foreach ($resultStats['operations'] as $operation) {
+            if (empty($operation['success'])) {
+                $failedOperations[] = $operation['name'];
+            }
+        }
+
+        self::logUninstallResult($failedOperations);
+
+        return $failedOperations === [];
     }
 
     /**
-     * Removes logs (current and legacy location), cache and the update check state.
+     * One entry in Advanced Parameters > Logs with the outcome of the uninstall (severity 3 when a step failed).
+     *
+     * @param string[] $failedOperations Names of the steps that failed
      */
-    private static function removeModuleData(): bool
+    public static function logUninstallResult(array $failedOperations): void
     {
-        $result = true;
-
-        $optionNames = [
-            'COMFINO_UPDATE_NOTICE_DISMISSED',
-            'COMFINO_GITHUB_VERSION_CHECK_TIME',
-            'COMFINO_GITHUB_VERSION_INFO',
-            ApiHealth::HEALTH_OPTION,
-            ApiHealth::LAST_DRAIN_OPTION,
-        ];
-
-        foreach ($optionNames as $optionName) {
-            $result &= \Configuration::deleteByName($optionName);
-        }
-
-        self::deleteDirectoryContents(self::getLogPath(), []);
-        @rmdir(self::getLogPath());
-        self::deleteDirectoryContents(self::getVarPath() . '/log', ['index.php']);
-        self::deleteDirectoryContents(self::getVarPath() . '/cache', ['index.php']);
-
-        return (bool) $result;
-    }
-
-    /**
-     * @param string[] $keep File names to keep in the top-level directory.
-     */
-    private static function deleteDirectoryContents(string $directory, array $keep): void
-    {
-        if (!is_dir($directory)) {
-            return;
-        }
-
-        foreach (new \DirectoryIterator($directory) as $item) {
-            if ($item->isDot() || in_array($item->getFilename(), $keep, true)) {
-                continue;
-            }
-
-            if ($item->isDir() && !$item->isLink()) {
-                self::deleteDirectoryContents($item->getPathname(), []);
-                @rmdir($item->getPathname());
-            } else {
-                @unlink($item->getPathname());
-            }
+        try {
+            \PrestaShopLogger::addLog(
+                $failedOperations === []
+                    ? 'ComfinoPay module uninstalled.'
+                    : 'ComfinoPay module uninstalled with warnings, steps that failed: ' . implode(', ', $failedOperations) . '.',
+                $failedOperations === [] ? 1 : 3,
+                null,
+                'Comfino',
+                null,
+                true
+            );
+        } catch (\Throwable $e) {
+            // The log is informational.
         }
     }
 
@@ -306,6 +314,7 @@ final class Main
 
         // 4. Create the request queue table if it is missing (interrupted upgrade, files replaced by hand).
         $resultStats['operations'][] = ['name' => 'queue_table_created', 'success' => QueueBootstrap::createTable()];
+        $resultStats['operations'][] = ['name' => 'order_table_created', 'success' => OrderRecord::createTable()];
 
         // 5. Clear configuration and frontend cache.
         CacheManager::getCachePool()->clear();
@@ -375,25 +384,15 @@ final class Main
             self::dismissUpdateNotice((string) \Tools::getValue('comfino_dismiss_update_notice'));
         }
 
-        return TemplateManager::renderModuleView('configuration', 'admin', SettingsForm::processForm());
-    }
-
-    /**
-     * Stores the dismissed update version and answers with JSON. Exits.
-     */
-    private static function dismissUpdateNotice(string $version): void
-    {
-        $valid = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('/^\d+\.\d+\.\d+$/', $version) === 1;
-
-        if ($valid) {
-            \Configuration::updateValue('COMFINO_UPDATE_NOTICE_DISMISSED', $version);
-        } else {
-            http_response_code(400);
+        // Update notice shown or its release notes opened: the same kind of authenticated POST, from the notice script.
+        if (\Tools::isSubmit('comfino_update_notice_event')) {
+            self::recordUpdateNoticeEvent(
+                (string) \Tools::getValue('comfino_update_notice_event'),
+                (string) \Tools::getValue('comfino_update_notice_version')
+            );
         }
 
-        header('Content-Type: application/json');
-
-        exit(json_encode(['success' => $valid]));
+        return TemplateManager::renderModuleView('configuration', 'admin', SettingsForm::processForm());
     }
 
     /**
@@ -513,6 +512,7 @@ final class Main
             'loggingToken' => $loggingToken,
             'trackId' => $trackId,
             'trackingConsent' => (bool) ConfigManager::getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT'),
+            'consentControl' => ConfigManager::isConsentControlEnabled(),
             'loanAmount' => $loanAmount,
             'paymentMethodAuth' => ConfigManager::getPaywallLogoAuthHash(),
             'paymentMethodLabel' => ConfigManager::getPaymentMethodLabel(),
@@ -538,6 +538,8 @@ final class Main
             'selectionToken' => \Tools::getToken(false),
             'authTokenUrl' => ApiService::getControllerUrl('paywalltoken'),
             'scriptNonce' => self::getScriptNonce(),
+            // Shoppers cannot load the ComfinoPay CDN: the checkout starts in emergency mode.
+            'sdkUnavailable' => SdkAvailability::isUnavailable(),
         ];
 
         $paymentLabel = ConfigManager::getPaymentMethodLabelText(
@@ -549,6 +551,9 @@ final class Main
         $templateVariables = [
             'loan_amount' => $loanAmount,
             'comfino_settings_json' => self::encodeCheckoutConfig($comfinoSettings),
+            'comfino_emergency_config_json' => self::encodeCheckoutConfig(
+                self::getEmergencyConfig(true, $comfinoSettings['sdkUnavailable'])
+            ),
             'checkout_script_url' => ConfigManager::getCheckoutScriptUrl(),
             'script_nonce' => self::getScriptNonce(),
             'is_ps_16' => !COMFINO_PS_17,
@@ -578,6 +583,8 @@ final class Main
                     ['type' => 'hidden', 'name' => 'comfino_loan_type', 'value' => ''],
                     ['type' => 'hidden', 'name' => 'comfino_loan_term', 'value' => ''],
                     ['type' => 'hidden', 'name' => 'comfino_promo_code', 'value' => ''],
+                    // Set by the emergency script when the payment window cannot be loaded.
+                    ['type' => 'hidden', 'name' => 'comfino_sdk_unavailable', 'value' => ''],
                 ])
                 ->setAdditionalInformation($paywallIframe);
 
@@ -585,6 +592,81 @@ final class Main
         }
 
         return $paywallIframe;
+    }
+
+    /**
+     * Settings of the local emergency script (comfino-emergency.js), which keeps ComfinoPay selectable when shoppers
+     * cannot load the ComfinoPay CDN and reports the failure to the shop.
+     *
+     * @param bool $checkout True on the checkout page, false on the product page
+     * @param bool $sdkUnavailable The shop already knows that shoppers cannot load the CDN
+     *
+     * @return array{checkout: bool, sdkUnavailable: bool, statusUrl: string, logoUrl?: string}
+     */
+    public static function getEmergencyConfig(bool $checkout, bool $sdkUnavailable): array
+    {
+        $config = [
+            'checkout' => $checkout,
+            'sdkUnavailable' => $sdkUnavailable,
+            'statusUrl' => ApiService::getControllerUrl('sdkstatus', [], false),
+        ];
+
+        if ($checkout) {
+            $config['logoUrl'] = self::getLocalLogoUrl();
+        }
+
+        return $config;
+    }
+
+    /**
+     * The emergency script settings as a JSON element. On the product page the flag is always false: the page may be
+     * served from a full-page cache, and the widget has no fallback, so the script only reports a failed load.
+     */
+    public static function renderEmergencyConfigElement(bool $checkout): string
+    {
+        try {
+            $config = self::getEmergencyConfig($checkout, $checkout && SdkAvailability::isUnavailable());
+        } catch (\Throwable $e) {
+            return '';
+        }
+
+        return '<script type="application/json" id="comfino-emergency-config">' . self::encodeCheckoutConfig($config) . '</script>';
+    }
+
+    /**
+     * Local copy of the ComfinoPay logo, used when the CDN copy cannot be loaded.
+     */
+    public static function getLocalLogoUrl(): string
+    {
+        return _MODULE_DIR_ . COMFINO_MODULE_NAME . '/views/img/comfino_logo.svg';
+    }
+
+    /**
+     * Adds the local emergency script and stylesheet to the page head, before the CDN files.
+     */
+    public static function addEmergencyAssets(bool $withStylesheet): void
+    {
+        $scriptUrl = FrontendManager::getLocalScriptUrl('comfino-emergency.min.js');
+
+        if (COMFINO_PS_17) {
+            \Context::getContext()->controller->registerJavascript(
+                'comfino-emergency',
+                // PrestaShop 1.7+ resolves local assets against the shop root.
+                substr($scriptUrl, strlen(__PS_BASE_URI__)),
+                ['server' => 'local', 'position' => 'head', 'priority' => 10]
+            );
+        } else {
+            \Context::getContext()->controller->addJS($scriptUrl);
+        }
+
+        if ($withStylesheet) {
+            self::addLocalStyleLink(
+                'comfino-emergency',
+                COMFINO_PS_17
+                    ? 'modules/' . COMFINO_MODULE_NAME . '/views/css/front/comfino-emergency.css'
+                    : _MODULE_DIR_ . COMFINO_MODULE_NAME . '/views/css/front/comfino-emergency.css'
+            );
+        }
     }
 
     /**
@@ -836,6 +918,96 @@ final class Main
     public static function readUninstallLog(): string
     {
         return self::readLog(self::UNINSTALL_LOG_FILENAME);
+    }
+
+    /**
+     * Removes logs (current and legacy location), cache and the update check state.
+     */
+    private static function removeModuleData(): bool
+    {
+        $result = true;
+
+        $optionNames = [
+            'COMFINO_UPDATE_NOTICE_DISMISSED',
+            'COMFINO_GITHUB_VERSION_CHECK_TIME',
+            'COMFINO_GITHUB_VERSION_INFO',
+            ApiHealth::HEALTH_OPTION,
+            ApiHealth::LAST_DRAIN_OPTION,
+            ClockOffset::OPTION,
+            UpdateNoticeLog::OPTION,
+            AmountCheck::OPTION_SINCE,
+        ];
+
+        foreach ($optionNames as $optionName) {
+            $result &= \Configuration::deleteByName($optionName);
+        }
+
+        self::deleteDirectoryContents(self::getLogPath(), []);
+        @rmdir(self::getLogPath());
+        self::deleteDirectoryContents(self::getVarPath() . '/log', ['index.php']);
+        self::deleteDirectoryContents(self::getVarPath() . '/cache', ['index.php']);
+
+        return (bool) $result;
+    }
+
+    /**
+     * @param string[] $keep File names to keep in the top-level directory.
+     */
+    private static function deleteDirectoryContents(string $directory, array $keep): void
+    {
+        if (!is_dir($directory)) {
+            return;
+        }
+
+        foreach (new \DirectoryIterator($directory) as $item) {
+            if ($item->isDot() || in_array($item->getFilename(), $keep, true)) {
+                continue;
+            }
+
+            if ($item->isDir() && !$item->isLink()) {
+                self::deleteDirectoryContents($item->getPathname(), []);
+                @rmdir($item->getPathname());
+            } else {
+                @unlink($item->getPathname());
+            }
+        }
+    }
+
+    /**
+     * Stores the dismissed update version and answers with JSON. Exits.
+     */
+    private static function dismissUpdateNotice(string $version): void
+    {
+        $valid = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('/^\d+\.\d+\.\d+$/', $version) === 1;
+
+        if ($valid) {
+            \Configuration::updateValue('COMFINO_UPDATE_NOTICE_DISMISSED', $version);
+            UpdateNoticeLog::record(UpdateNoticeLog::EVENT_DISMISSED, $version);
+        } else {
+            http_response_code(400);
+        }
+
+        header('Content-Type: application/json');
+
+        exit(json_encode(['success' => $valid]));
+    }
+
+    /**
+     * Records that the update notice was shown or its release notes opened, and answers with JSON. Exits.
+     */
+    private static function recordUpdateNoticeEvent(string $event, string $version): void
+    {
+        $valid = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+            && in_array($event, [UpdateNoticeLog::EVENT_SHOWN, UpdateNoticeLog::EVENT_RELEASE_NOTES], true)
+            && UpdateNoticeLog::record($event, $version);
+
+        if (!$valid) {
+            http_response_code(400);
+        }
+
+        header('Content-Type: application/json');
+
+        exit(json_encode(['success' => $valid]));
     }
 
     private static function createInstallLog(string $logContents): void

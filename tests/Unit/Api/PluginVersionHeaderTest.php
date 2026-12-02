@@ -43,20 +43,6 @@ class PluginVersionHeaderTest extends TestCase
     const REQUEST_BODY = '{"COMFINO_DEBUG":true}';
     const HEADER = 'Comfino-Plugin';
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        RestEndpointManager::reset();
-    }
-
-    protected function tearDown()
-    {
-        RestEndpointManager::reset();
-
-        parent::tearDown();
-    }
-
     public function testUnsignedRequestGetsNoVersionHeader()
     {
         $response = $this->createEndpointManager()->processRequest(null, $this->createRequest(null));
@@ -98,6 +84,20 @@ class PluginVersionHeaderTest extends TestCase
 
         $this->assertSame(401, $response->getStatusCode());
         $this->assertFalse($response->hasHeader(self::HEADER));
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        RestEndpointManager::reset();
+    }
+
+    protected function tearDown()
+    {
+        RestEndpointManager::reset();
+
+        parent::tearDown();
     }
 
     /**

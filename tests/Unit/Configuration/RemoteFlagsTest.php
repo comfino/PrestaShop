@@ -49,29 +49,6 @@ class RemoteFlagsTest extends TestCase
     /** @var string[] */
     public static $apiHeaders = [];
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-        CacheManager::init('');
-        self::$apiCalls = 0;
-        self::$apiResponse = [];
-        self::$apiHeaders = [];
-
-        \Configuration::updateValue('COMFINO_API_KEY', 'TEST_API_KEY_0123456789');
-        $this->setApiClient(new StubUserSettingsClient());
-    }
-
-    protected function tearDown()
-    {
-        $this->setApiClient((new ApiClientFactory())->createClient('TEST_API_KEY', 'test'));
-        CacheManager::init('');
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testCacheMissFetchesSanitizesAndCaches()
     {
         self::$apiResponse = ['PROMO' => self::PROMO, 'bad-name' => ['a' => 1]];
@@ -218,6 +195,29 @@ class RemoteFlagsTest extends TestCase
             ['flagAttributes' => ['X' => ['text' => '</script><b>"\'&']], 'flags' => null],
             json_decode($json, true)
         );
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+        CacheManager::init('');
+        self::$apiCalls = 0;
+        self::$apiResponse = [];
+        self::$apiHeaders = [];
+
+        \Configuration::updateValue('COMFINO_API_KEY', 'TEST_API_KEY_0123456789');
+        $this->setApiClient(new StubUserSettingsClient());
+    }
+
+    protected function tearDown()
+    {
+        $this->setApiClient((new ApiClientFactory())->createClient('TEST_API_KEY', 'test'));
+        CacheManager::init('');
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     /**

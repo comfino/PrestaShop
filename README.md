@@ -62,8 +62,23 @@ curl -X POST -H 'Content-Type: application/json' -H "CR-HMAC-Signature: $SIGNATU
     'https://your-shop.example/module/comfino/processqueue'
 ```
 
-Page caches must not cache the module addresses `/module/comfino/widgetsession`, `/module/comfino/paywalltoken` and
-`/module/comfino/processqueue`.
+Page caches must not cache the module addresses `/module/comfino/widgetsession`, `/module/comfino/paywalltoken`,
+`/module/comfino/processqueue` and `/module/comfino/sdkstatus`.
+
+## Requests from ComfinoPay
+
+A signed status notification (`module/comfino/transactionstatus`) is answered with `200` and a JSON body holding the
+order's items and totals (`cart`, `order.totalAmount`, `order.currency`, the stored financing offer) and the order status
+now. When the order cannot be read, the answer is `204` and the status is applied anyway. Before an order is marked paid
+(status `ACCEPTED`), the module compares the amount sent to ComfinoPay when the order was created and the order amount
+reported in the notification with the order total; on a difference the order keeps its state, gets a private note with
+both amounts, and the answer is still successful.
+
+## External services
+
+The module contacts ComfinoPay (the API and the script server `sdk.comfino.pl`) only after an API key is entered in its
+settings. What is sent, and when, is listed in the "External services" section of
+[docs/comfino.en.md](docs/comfino.en.md).
 
 ## Development
 

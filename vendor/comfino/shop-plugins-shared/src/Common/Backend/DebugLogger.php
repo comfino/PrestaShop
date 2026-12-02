@@ -36,11 +36,6 @@ class DebugLogger extends Logger
         return self::$instance;
     }
 
-    private function __construct(string $logFilePath)
-    {
-        $this->logFilePath = $logFilePath;
-    }
-
     /**
      * @return MonologLogger
      */
@@ -92,5 +87,10 @@ class DebugLogger extends Logger
         }
 
         return $this->clearLogFiles($this->logFilePath);
+    }
+
+    private function __construct(string $logFilePath)
+    {
+        $this->logFilePath = $logFilePath;
     }
 }

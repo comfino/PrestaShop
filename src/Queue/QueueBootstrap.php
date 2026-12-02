@@ -192,74 +192,6 @@ final class QueueBootstrap
     }
 
     /**
-     * Sends the response and ends it for the client while the script keeps running, on any server API:
-     * - PHP-FPM and LiteSpeed end the response with their own function;
-     * - elsewhere (Apache mod_php, CGI, ...) the response goes out unbuffered and uncompressed, with an exact
-     *   Content-Length and "Connection: close", so the client has it complete as soon as the last byte arrives.
-     *
-     * @return bool False when the response was sent but the connection may stay open until the script ends
-     */
-    private static function sendResponseAndCloseConnection(string $responseBody): bool
-    {
-        // A drain that waits for the API must not keep the session locked for the customer's other requests.
-        if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
-            session_write_close();
-        }
-
-        if (function_exists('fastcgi_finish_request')) {
-            echo $responseBody;
-
-            return fastcgi_finish_request();
-        }
-
-        if (function_exists('litespeed_finish_request')) {
-            echo $responseBody;
-
-            return litespeed_finish_request();
-        }
-
-        /* Anything buffered so far belongs in front of the response, as it would on a plain exit. Buffers that cannot
-           be removed (and may transform the output) leave the length unknown. */
-        $buffered = '';
-
-        while (ob_get_level() > 0) {
-            $status = ob_get_status();
-
-            if (isset($status['flags']) && !($status['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE)) {
-                break;
-            }
-
-            $buffered = (string) ob_get_clean() . $buffered;
-        }
-
-        $output = $buffered . $responseBody;
-
-        if (headers_sent() || ob_get_level() > 0) {
-            echo $output;
-            flush();
-
-            return false;
-        }
-
-        // Compression would change the length declared below.
-        if (ini_get('zlib.output_compression')) {
-            ini_set('zlib.output_compression', '0');
-        }
-
-        if (function_exists('apache_setenv')) {
-            apache_setenv('no-gzip', '1');
-        }
-
-        header('Content-Length: ' . strlen($output));
-        header('Connection: close');
-
-        echo $output;
-        flush();
-
-        return true;
-    }
-
-    /**
      * Number of queued requests, for one shop (tenant key) or all. Null when the table cannot be read.
      */
     public static function getPendingCount(?string $tenantKey = null): ?int
@@ -365,6 +297,76 @@ final class QueueBootstrap
         self::$storage = null;
         self::$outboundQueue = null;
         self::$queueProcessor = null;
+    }
+
+    /**
+     * Sends the response and ends it for the client while the script keeps running, on any server API:
+     * - PHP-FPM and LiteSpeed end the response with their own function;
+     * - elsewhere (Apache mod_php, CGI, ...) the response goes out unbuffered and uncompressed, with an exact
+     *   Content-Length and "Connection: close", so the client has it complete as soon as the last byte arrives.
+     *
+     * @return bool False when the response was sent but the connection may stay open until the script ends
+     */
+    private static function sendResponseAndCloseConnection(string $responseBody): bool
+    {
+        // A drain that waits for the API must not keep the session locked for the customer's other requests.
+        if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        if (function_exists('fastcgi_finish_request')) {
+            echo $responseBody;
+
+            return fastcgi_finish_request();
+        }
+
+        if (function_exists('litespeed_finish_request')) {
+            echo $responseBody;
+
+            return litespeed_finish_request();
+        }
+
+        /* Anything buffered so far belongs in front of the response, as it would on a plain exit. Buffers that cannot
+           be removed (and may transform the output) leave the length unknown. */
+        $buffered = '';
+
+        while (ob_get_level() > 0) {
+            $status = ob_get_status();
+
+            if (isset($status['flags']) && !($status['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE)) {
+                break;
+            }
+
+            $buffered = (string) ob_get_clean() . $buffered;
+        }
+
+        $output = $buffered . $responseBody;
+
+        if (headers_sent() || ob_get_level() > 0) {
+            echo $output;
+
+            flush();
+
+            return false;
+        }
+
+        // Compression would change the length declared below.
+        if (ini_get('zlib.output_compression')) {
+            ini_set('zlib.output_compression', '0');
+        }
+
+        if (function_exists('apache_setenv')) {
+            apache_setenv('no-gzip', '1');
+        }
+
+        header('Content-Length: ' . strlen($output));
+        header('Connection: close');
+
+        echo $output;
+
+        flush();
+
+        return true;
     }
 
     private static function createProcessor(?string $tenantKey): OutboundRequestQueueProcessor

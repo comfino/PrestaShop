@@ -45,7 +45,9 @@ final class ErrorLogger
     {
         static $initialized = false;
 
-        if (!$initialized) {
+        /* Without an API key the module's PHP errors stay in the PHP log: the handlers would report them to ComfinoPay
+           before the merchant has configured the service. Checked again on the next call. */
+        if (!$initialized && ConfigManager::hasApiKey()) {
             self::getLoggerInstance()->init();
 
             $initialized = true;
@@ -55,6 +57,9 @@ final class ErrorLogger
     public static function getLoggerInstance(): Common\Backend\ErrorLogger
     {
         if (self::$errorLogger === null) {
+            // Error records are mirrored to Advanced Parameters > Logs.
+            PrestaShopLogHandler::register();
+
             self::$errorLogger = Common\Backend\ErrorLogger::getInstance(
                 ApiClient::getInstance(),
                 Main::getLogPath() . '/errors.log',
@@ -85,7 +90,7 @@ final class ErrorLogger
 
         $severity = Common\Backend\ErrorLogger::resolveSeverity($exception);
 
-        if ($severity === null) {
+        if ($severity === null || !ConfigManager::hasApiKey()) {
             /* Validation outcome (rejected request or invalid response, already visible at API side) - keep a local
                record only, never report it. Payloads travel as context, so the log processor redacts them. */
             $logContext = array_filter(
@@ -128,6 +133,13 @@ final class ErrorLogger
      */
     public static function sendWarning(string $category, string $context, string $errorCode, string $errorMessage): void
     {
+        if (!ConfigManager::hasApiKey()) {
+            // Not configured: a local record only.
+            self::getLoggerInstance()->logError("[$category][$context]", $errorMessage, ['error_code' => $errorCode]);
+
+            return;
+        }
+
         self::getLoggerInstance()->sendError(
             Extended\Api\Dto\Plugin\ErrorCategory::from($category),
             ErrorSeverity::from(ErrorSeverity::Warning),

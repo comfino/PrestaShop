@@ -53,12 +53,14 @@ final class LoanSelection
     /* Report codes are stored with at most 20 characters: longer ones are cut and can no longer be told apart. */
     public const CODE_RECOVERED = 'LOAN_SEL_RECOVERED';
     public const CODE_DEFAULTED = 'LOAN_SEL_DEFAULTED';
+    public const CODE_SDK_UNAVAILABLE = 'LOAN_SEL_SDK_UNAVAIL';
 
     /* Why a selection was replaced, for the order message. */
     public const REASON_TERM_NOT_OFFERED = 'term_not_offered';
     public const REASON_TYPE_NOT_OFFERED = 'type_not_offered';
     public const REASON_RECOVERED = 'recovered';
     public const REASON_DEFAULTED = 'defaulted';
+    public const REASON_SDK_UNAVAILABLE = 'sdk_unavailable';
 
     /** Offers for one amount are reused this long, so a retried order does not ask the API again. */
     public const OFFERS_CACHE_TTL = 300;
@@ -344,6 +346,7 @@ final class LoanSelection
             self::REASON_TYPE_NOT_OFFERED => 'The selected financing type is not offered for the order amount, so another offer was used.',
             self::REASON_RECOVERED => 'The selection did not arrive with the order, so the earlier choice of the shopper was used.',
             self::REASON_DEFAULTED => 'No usable selection arrived with the order, so the default financing offer was used.',
+            self::REASON_SDK_UNAVAILABLE => 'The ComfinoPay payment window could not be loaded for the shopper, so the default financing offer was used. The shopper chooses the offer on the ComfinoPay pages.',
         ];
 
         return sprintf(
@@ -424,9 +427,10 @@ final class LoanSelection
                     gmdate('Y-m-d\\TH.i.s', $summary['since']) . 'Z',
                     implode(', ', $missingFields),
                     $checkoutKind,
-                    $code === self::CODE_RECOVERED
-                        ? 'selection recovered from the stored choice'
-                        : 'safe default financing offer used'
+                    [
+                        self::CODE_RECOVERED => 'selection recovered from the stored choice',
+                        self::CODE_SDK_UNAVAILABLE => 'payment window not loaded, safe default financing offer used',
+                    ][$code] ?? 'safe default financing offer used'
                 )
             );
         } catch (\Throwable $e) {

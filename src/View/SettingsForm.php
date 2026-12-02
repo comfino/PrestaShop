@@ -556,126 +556,6 @@ final class SettingsForm
     }
 
     /**
-     * Checks a custom CSS URL field: https, and a host of this shop (shop domain, SSL domain or a media server). Local
-     * development with the developer environment variables on also accepts http.
-     *
-     * @param mixed $customCssUrl Submitted value
-     *
-     * @return string|null Error message, or null when the URL is accepted or empty
-     */
-    private static function validateCustomCssUrl($customCssUrl): ?string
-    {
-        $customCssUrl = is_string($customCssUrl) ? trim($customCssUrl) : '';
-
-        if ($customCssUrl === '') {
-            return null;
-        }
-
-        if (!\Validate::isUrl($customCssUrl)) {
-            return sprintf(Main::translate('Custom CSS URL "%s" is not valid.'), $customCssUrl);
-        }
-
-        $allowedHosts = [\Tools::getShopDomain(), \Tools::getShopDomainSsl()];
-
-        foreach (['PS_MEDIA_SERVER_1', 'PS_MEDIA_SERVER_2', 'PS_MEDIA_SERVER_3'] as $mediaServerOption) {
-            if (!empty($mediaServer = \Configuration::get($mediaServerOption))) {
-                $allowedHosts[] = (string) $mediaServer;
-            }
-        }
-
-        switch (RemoteValueValidator::getShopCssUrlProblem($customCssUrl, $allowedHosts, ConfigManager::useDevEnvVars())) {
-            case null:
-                return null;
-
-            case RemoteValueValidator::CSS_URL_NOT_ABSOLUTE:
-                return sprintf(Main::translate('Custom CSS URL "%s" is not absolute.'), $customCssUrl);
-
-            case RemoteValueValidator::CSS_URL_NOT_HTTPS:
-                return sprintf(Main::translate('Custom CSS URL "%s" must use HTTPS.'), $customCssUrl);
-
-            case RemoteValueValidator::CSS_URL_FOREIGN_HOST:
-                return sprintf(
-                    Main::translate('Custom CSS URL "%s" is not in shop domain "%s".'),
-                    $customCssUrl,
-                    \Tools::getShopDomain()
-                );
-
-            default:
-                return sprintf(Main::translate('Custom CSS URL "%s" is not valid.'), $customCssUrl);
-        }
-    }
-
-    /**
-     * Builds an informational banner describing which shop-context scope the settings form is currently editing, so the
-     * admin can tell "All Shops" (global/default) apart from a single shop or shop group. Returns an empty string when
-     * PrestaShop Multistore is inactive (single-shop installs render no banner and behave exactly as before).
-     */
-    private static function getMultistoreScopeMessage(): string
-    {
-        if (!\Shop::isFeatureActive()) {
-            return '';
-        }
-
-        $globalOptionsNote = Main::translate(
-            'Developer, API timeout, caching, order-status and CSP options always stay global and are shared by every shop.'
-        );
-
-        switch (\Shop::getContext()) {
-            case \Shop::CONTEXT_SHOP:
-                return sprintf(
-                    Main::translate('You are editing the ComfinoPay configuration for shop "%s". %s'),
-                    \Context::getContext()->shop->name,
-                    $globalOptionsNote
-                );
-
-            case \Shop::CONTEXT_GROUP:
-                $shopGroup = new \ShopGroup((int) \Shop::getContextShopGroupID(true));
-
-                return sprintf(
-                    Main::translate('You are editing the ComfinoPay configuration for shop group "%s". %s'),
-                    \Validate::isLoadedObject($shopGroup) ? $shopGroup->name : '',
-                    $globalOptionsNote
-                );
-
-            default: // Shop::CONTEXT_ALL
-                return Main::translate(
-                    'PrestaShop Multistore is active. You are editing the default (All Shops) ComfinoPay configuration. ' .
-                    'Settings saved here apply to every shop that does not override them; select a shop in the top ' .
-                    'bar to configure it individually.'
-                );
-        }
-    }
-
-    /**
-     * The latest available release version and "what's new" HTML, shown in the config header next to the plugin version
-     * - but only when a newer version is actually available (hidden when up to date).
-     */
-    private static function getUpdateInfoForTemplate(): array
-    {
-        $updateInfo = UpdateManager::checkForUpdates();
-
-        if (empty($updateInfo['update_available']) || empty($updateInfo['github_version'])) {
-            return ['update_available_message' => '', 'latest_release_description' => ''];
-        }
-
-        return [
-            'update_available_message' => sprintf(
-                Main::translate(
-                    'New ComfinoPay %s module version is available. You are using %s version. ' .
-                    'Please update your ComfinoPay module.'
-                ),
-                $updateInfo['github_version'],
-                COMFINO_VERSION
-            ),
-            /* Server-sanitized already; re-purified here with PrestaShop's HTML purifier, so the template output
-               stays safe per marketplace requirements. */
-            'latest_release_description' => !empty($updateInfo['description_html'])
-                ? \Tools::purifyHTML($updateInfo['description_html'])
-                : '',
-        ];
-    }
-
-    /**
      * Generates form fields configuration for module settings.
      *
      * Builds form field definitions for different configuration tabs:
@@ -807,6 +687,25 @@ final class SettingsForm
                                     ],
                                     [
                                         'id' => 'tracking_consent_off',
+                                        'value' => false,
+                                        'label' => Main::translate('No'),
+                                    ],
+                                ],
+                            ],
+                            [
+                                'type' => 'switch',
+                                'label' => Main::translate('Statistics consent for shoppers'),
+                                'name' => 'COMFINO_TRACKING_CONSENT_CONTROL',
+                                'desc' => Main::translate('Shows a ComfinoPay checkbox next to the widget and the ComfinoPay payment option, with which shoppers allow or refuse the shopper journey statistics themselves. Works only with shopper journey statistics on. Leave it off when your shop has its own cookie consent banner that passes the decision to ComfinoPay: its answer always takes precedence and hides the checkbox.'),
+                                'is_bool' => true,
+                                'values' => [
+                                    [
+                                        'id' => 'consent_control_on',
+                                        'value' => true,
+                                        'label' => Main::translate('Yes'),
+                                    ],
+                                    [
+                                        'id' => 'consent_control_off',
                                         'value' => false,
                                         'label' => Main::translate('No'),
                                     ],
@@ -1347,6 +1246,126 @@ final class SettingsForm
         }
 
         return $fields;
+    }
+
+    /**
+     * Checks a custom CSS URL field: https, and a host of this shop (shop domain, SSL domain or a media server). Local
+     * development with the developer environment variables on also accepts http.
+     *
+     * @param mixed $customCssUrl Submitted value
+     *
+     * @return string|null Error message, or null when the URL is accepted or empty
+     */
+    private static function validateCustomCssUrl($customCssUrl): ?string
+    {
+        $customCssUrl = is_string($customCssUrl) ? trim($customCssUrl) : '';
+
+        if ($customCssUrl === '') {
+            return null;
+        }
+
+        if (!\Validate::isUrl($customCssUrl)) {
+            return sprintf(Main::translate('Custom CSS URL "%s" is not valid.'), $customCssUrl);
+        }
+
+        $allowedHosts = [\Tools::getShopDomain(), \Tools::getShopDomainSsl()];
+
+        foreach (['PS_MEDIA_SERVER_1', 'PS_MEDIA_SERVER_2', 'PS_MEDIA_SERVER_3'] as $mediaServerOption) {
+            if (!empty($mediaServer = \Configuration::get($mediaServerOption))) {
+                $allowedHosts[] = (string) $mediaServer;
+            }
+        }
+
+        switch (RemoteValueValidator::getShopCssUrlProblem($customCssUrl, $allowedHosts, ConfigManager::useDevEnvVars())) {
+            case null:
+                return null;
+
+            case RemoteValueValidator::CSS_URL_NOT_ABSOLUTE:
+                return sprintf(Main::translate('Custom CSS URL "%s" is not absolute.'), $customCssUrl);
+
+            case RemoteValueValidator::CSS_URL_NOT_HTTPS:
+                return sprintf(Main::translate('Custom CSS URL "%s" must use HTTPS.'), $customCssUrl);
+
+            case RemoteValueValidator::CSS_URL_FOREIGN_HOST:
+                return sprintf(
+                    Main::translate('Custom CSS URL "%s" is not in shop domain "%s".'),
+                    $customCssUrl,
+                    \Tools::getShopDomain()
+                );
+
+            default:
+                return sprintf(Main::translate('Custom CSS URL "%s" is not valid.'), $customCssUrl);
+        }
+    }
+
+    /**
+     * Builds an informational banner describing which shop-context scope the settings form is currently editing, so the
+     * admin can tell "All Shops" (global/default) apart from a single shop or shop group. Returns an empty string when
+     * PrestaShop Multistore is inactive (single-shop installs render no banner and behave exactly as before).
+     */
+    private static function getMultistoreScopeMessage(): string
+    {
+        if (!\Shop::isFeatureActive()) {
+            return '';
+        }
+
+        $globalOptionsNote = Main::translate(
+            'Developer, API timeout, caching, order-status and CSP options always stay global and are shared by every shop.'
+        );
+
+        switch (\Shop::getContext()) {
+            case \Shop::CONTEXT_SHOP:
+                return sprintf(
+                    Main::translate('You are editing the ComfinoPay configuration for shop "%s". %s'),
+                    \Context::getContext()->shop->name,
+                    $globalOptionsNote
+                );
+
+            case \Shop::CONTEXT_GROUP:
+                $shopGroup = new \ShopGroup((int) \Shop::getContextShopGroupID(true));
+
+                return sprintf(
+                    Main::translate('You are editing the ComfinoPay configuration for shop group "%s". %s'),
+                    \Validate::isLoadedObject($shopGroup) ? $shopGroup->name : '',
+                    $globalOptionsNote
+                );
+
+            default: // Shop::CONTEXT_ALL
+                return Main::translate(
+                    'PrestaShop Multistore is active. You are editing the default (All Shops) ComfinoPay configuration. ' .
+                    'Settings saved here apply to every shop that does not override them; select a shop in the top ' .
+                    'bar to configure it individually.'
+                );
+        }
+    }
+
+    /**
+     * The latest available release version and "what's new" HTML, shown in the config header next to the plugin version
+     * - but only when a newer version is actually available (hidden when up to date).
+     */
+    private static function getUpdateInfoForTemplate(): array
+    {
+        $updateInfo = UpdateManager::checkForUpdates();
+
+        if (empty($updateInfo['update_available']) || empty($updateInfo['github_version'])) {
+            return ['update_available_message' => '', 'latest_release_description' => ''];
+        }
+
+        return [
+            'update_available_message' => sprintf(
+                Main::translate(
+                    'New ComfinoPay %s module version is available. You are using %s version. ' .
+                    'Please update your ComfinoPay module.'
+                ),
+                $updateInfo['github_version'],
+                COMFINO_VERSION
+            ),
+            /* Server-sanitized already; re-purified here with PrestaShop's HTML purifier, so the template output
+               stays safe per marketplace requirements. */
+            'latest_release_description' => !empty($updateInfo['description_html'])
+                ? \Tools::purifyHTML($updateInfo['description_html'])
+                : '',
+        ];
     }
 
     /**

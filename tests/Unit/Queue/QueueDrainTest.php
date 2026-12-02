@@ -40,20 +40,6 @@ class QueueDrainTest extends TestCase
 {
     const ROOT = __DIR__ . '/../../..';
 
-    protected function setUp()
-    {
-        parent::setUp();
-        TestState::reset();
-        CacheManager::init('');
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-        CacheManager::init('');
-        parent::tearDown();
-    }
-
     public function testDrainSweepsRowsPastTheRetentionWindow()
     {
         $before = time() - QueueBootstrap::RETENTION_SECONDS;
@@ -170,5 +156,19 @@ class QueueDrainTest extends TestCase
         $status = file_get_contents(self::ROOT . '/views/templates/admin/_configure/queue-status.tpl');
 
         $this->assertNotRegExp('/\{\$(?![^}]*\|(escape|intval))[^}]*\}/', $status, 'Every value in the diagnostics section is escaped.');
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+        TestState::reset();
+        CacheManager::init('');
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+        CacheManager::init('');
+        parent::tearDown();
     }
 }

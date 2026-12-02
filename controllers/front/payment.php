@@ -40,6 +40,7 @@ use Comfino\FinancialProduct\ProductTypesListTypeEnum;
 use Comfino\Main;
 use Comfino\Order\LoanSelection;
 use Comfino\Order\OrderManager;
+use Comfino\Order\OrderRecord;
 use Comfino\Order\PaymentRequestGuard;
 use Comfino\PluginShared\CacheManager;
 use Comfino\Shop\Order\Order;
@@ -156,6 +157,10 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         $loanType = trim((string) Tools::getValue('comfino_loan_type', ''));
         $loanTerm = (int) Tools::getValue('comfino_loan_term', 0);
 
+        /* Set by the checkout when the ComfinoPay payment window could not be loaded: the shopper saw no offer, so
+           neither a posted nor a stored selection is used and the order goes out with the default offer. */
+        $sdkUnavailable = Tools::getValue('comfino_sdk_unavailable') === '1';
+
         // Optional customer-entered promotional code, written as a hidden POST input by the checkout page script.
         $promoCode = PromoCode::normalize(Tools::getValue(PromoCode::REQUEST_FIELD));
 
@@ -202,8 +207,16 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         }
 
         $directRedirect = (bool) ConfigManager::getConfigurationValue('COMFINO_PAYWALL_DIRECT_REDIRECT', false);
-        $postedSelection = LoanSelection::validate($loanType, $loanTerm, $allowedProductTypes);
-        $storedSelection = LoanSelection::load($this->context->cookie, (int) $cart->id, LoanSelection::getCartTotal($cart));
+        // Direct redirect mode renders no payment window, so its default offer is not an emergency.
+        $sdkEmergency = $sdkUnavailable && !$directRedirect;
+
+        if ($sdkEmergency) {
+            $postedSelection = null;
+            $storedSelection = null;
+        } else {
+            $postedSelection = LoanSelection::validate($loanType, $loanTerm, $allowedProductTypes);
+            $storedSelection = LoanSelection::load($this->context->cookie, (int) $cart->id, LoanSelection::getCartTotal($cart));
+        }
 
         if ($storedSelection !== null) {
             $storedSelection = LoanSelection::validate($storedSelection[0], $storedSelection[1], $allowedProductTypes);
@@ -232,9 +245,15 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         $requestedSelection = $resolution['requested'];
         $substitutionReason = $resolution['reason'];
 
+        if ($sdkEmergency) {
+            $substitutionReason = LoanSelection::REASON_SDK_UNAVAILABLE;
+
+            LoanSelection::reportNotPosted(LoanSelection::CODE_SDK_UNAVAILABLE, ['comfino_loan_type', 'comfino_loan_term']);
+        }
+
         /* Not reported in direct redirect mode: it renders no paywall and fires no selection event, so the default
            offer is its documented behavior there. */
-        if ($resolution['source'] !== 'posted' && !$directRedirect) {
+        if ($resolution['source'] !== 'posted' && !$directRedirect && !$sdkEmergency) {
             if ($postedSelection !== null) {
                 $missingFields = ['comfino_loan_type (not offered for the cart amount)'];
             } else {
@@ -386,6 +405,12 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
 
         // Create Order object with real order ID for ComfinoPay API.
         $order = $this->createOrder($orderId, $loanType, $loanTerm, $returnUrl, $shopCart, $shopCustomer, $promoCode, $directRedirect);
+
+        /* The offer and the total sent with the order: answered in the status notification snapshot and checked before
+           the order is marked paid. Written before the request, so the row exists when the first notification comes. */
+        if (!OrderRecord::save((int) $this->module->currentOrder, $loanType, $loanTerm, (int) $order->getCart()->getTotalAmount())) {
+            DebugLogger::logEvent('[PAYMENT]', 'Order record not written.', ['order_id' => $this->module->currentOrder]);
+        }
 
         try {
             $applicationUrl = ApiClient::getInstance()->createOrder($order)->applicationUrl;

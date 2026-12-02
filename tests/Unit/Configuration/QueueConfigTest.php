@@ -36,20 +36,6 @@ use PHPUnit\Framework\TestCase;
  */
 class QueueConfigTest extends TestCase
 {
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     /**
      * The queue options are install-wide and never remotely writable.
      */
@@ -136,5 +122,19 @@ class QueueConfigTest extends TestCase
     public function invalidScopeProvider()
     {
         return [['s0'], ['s'], ['x3'], ['s3 '], ["s3\n"], ['s-1'], ['g01']];
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 }

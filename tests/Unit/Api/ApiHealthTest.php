@@ -43,12 +43,6 @@ class ApiHealthTest extends TestCase
 {
     const NOW = 1800000000;
 
-    protected function setUp()
-    {
-        parent::setUp();
-        TestState::reset();
-    }
-
     public function testThreeTransientFailuresOpenTheCircuit()
     {
         ApiHealth::recordFailure(new ConnectionTimeout('timeout'), self::NOW);
@@ -144,5 +138,11 @@ class ApiHealthTest extends TestCase
         ApiHealth::recordDrain(QueueDrainResult::skipped(3), self::NOW);
 
         $this->assertNull(ApiHealth::getLastDrain());
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+        TestState::reset();
     }
 }

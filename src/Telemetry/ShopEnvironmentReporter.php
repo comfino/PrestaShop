@@ -27,6 +27,7 @@
 namespace Comfino\Telemetry;
 
 use Comfino\Api\ApiClient;
+use Comfino\Api\ClockOffset;
 use Comfino\DebugLogger;
 use Comfino\Frontend\PrestaShopShopEnvironmentBuilder;
 use Comfino\Frontend\ThemeFamilyRules;
@@ -146,8 +147,26 @@ final class ShopEnvironmentReporter
                 'cache_modules_count' => count($cacheModules),
                 'cache_modules_names' => self::formatDetectedModules($cacheModules),
             ],
-            self::buildFileConsistencyMeta()
+            self::buildFileConsistencyMeta(),
+            self::buildClockOffsetMeta()
         );
+    }
+
+    /**
+     * Offset of the shop clock against ComfinoPay's from the last measurement (taken on the Plugin diagnostics tab),
+     * in seconds; positive when the shop clock is ahead. No request is made here.
+     *
+     * @return array<string, int>
+     */
+    private static function buildClockOffsetMeta(): array
+    {
+        try {
+            $measurement = ClockOffset::get();
+        } catch (\Throwable $e) {
+            return [];
+        }
+
+        return $measurement !== null ? ['clock_offset_s' => $measurement['offset']] : [];
     }
 
     /**

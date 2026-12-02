@@ -21,6 +21,8 @@
 use Comfino\Configuration\ConfigManager;
 use Comfino\Configuration\PaymentTextRebrand;
 use Comfino\Main;
+use Comfino\Order\AmountCheck;
+use Comfino\Order\OrderRecord;
 use Comfino\PluginShared\CacheManager;
 use Comfino\Queue\QueueBootstrap;
 use Comfino\Update\InstallManifest;
@@ -56,6 +58,16 @@ function upgrade_module_4_5_0(Comfino $module)
         Main::updateUpgradeLog('Request queue table not created: order cancellations are sent without retries.');
     }
 
+    /* Per-order record of the offer and total sent (status notification snapshot, amount check). Orders placed before
+       this upgrade have no record, so the amount check starts now and skips them. */
+    if (!OrderRecord::createTable()) {
+        Main::updateUpgradeLog('Order record table not created: the amount check cannot compare with the amount sent.');
+    }
+
+    if (!Configuration::hasKey(AmountCheck::OPTION_SINCE, null, 0, 0)) {
+        Configuration::updateGlobalValue(AmountCheck::OPTION_SINCE, (string) time());
+    }
+
     foreach (ConfigManager::RETRY_QUEUE_CONFIG_OPTIONS as $optionName) {
         if (!Configuration::hasKey($optionName, null, 0, 0)) {
             Configuration::updateValue($optionName, ConfigManager::getDefaultValue($optionName), false, 0, 0);
@@ -68,7 +80,12 @@ function upgrade_module_4_5_0(Comfino $module)
         Configuration::updateValue('COMFINO_PAYMENT_TEXT_ENABLED', true);
     }
 
-    foreach (['COMFINO_CHECKOUT_PRODUCT_TYPES' => '', 'COMFINO_WIDGET_DISABLE_BANNER' => false, 'COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR' => ''] as $optionName => $defaultValue) {
+    foreach ([
+        'COMFINO_CHECKOUT_PRODUCT_TYPES' => '',
+        'COMFINO_WIDGET_DISABLE_BANNER' => false,
+        'COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR' => '',
+        'COMFINO_TRACKING_CONSENT_CONTROL' => false
+    ] as $optionName => $defaultValue) {
         if (!Configuration::hasKey($optionName)) {
             Configuration::updateValue($optionName, $defaultValue);
         }

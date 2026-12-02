@@ -63,25 +63,39 @@ class StatusManager
         return self::$instances[$scope] = self::$instances[$scope] ?? new self($orderStatusAdapter, $scope);
     }
 
-    private function __construct(OrderStatusAdapterInterface $orderStatusAdapter, string $scope = '')
+    /**
+     * @param string $externalId
+     * @param string $status
+     * @param \Comfino\Common\Shop\Order\StatusNotificationData|null $data
+     */
+    public function setOrderStatus($externalId, $status, $data = null): void
     {
-        $this->orderStatusAdapter = $orderStatusAdapter;
-        $this->scope = $scope;
+        $this->applicationContext()->apply(
+            function () use ($externalId, $status) {
+                return $this->orderStatusAdapter->setStatus($externalId, $status);
+            },
+            $data
+        );
     }
 
     /**
      * @param string $externalId
-     * @param string $status
      */
-    public function setOrderStatus($externalId, $status): void
+    public function getOrderSnapshot($externalId): ?OrderSnapshot
     {
-        $this->applicationContext()->apply(function () use ($externalId, $status) {
-            return $this->orderStatusAdapter->setStatus($externalId, $status);
-        });
+        return $this->orderStatusAdapter instanceof OrderSnapshotProviderInterface
+            ? $this->orderStatusAdapter->getOrderSnapshot($externalId)
+            : null;
     }
 
     public function applicationContext(): StatusApplicationContext
     {
         return StatusApplicationContext::forScope($this->scope);
+    }
+
+    private function __construct(OrderStatusAdapterInterface $orderStatusAdapter, string $scope = '')
+    {
+        $this->orderStatusAdapter = $orderStatusAdapter;
+        $this->scope = $scope;
     }
 }

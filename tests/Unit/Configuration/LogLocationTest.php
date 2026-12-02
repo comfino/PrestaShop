@@ -34,22 +34,6 @@ use PHPUnit\Framework\TestCase;
  */
 class LogLocationTest extends TestCase
 {
-    protected function setUp()
-    {
-        parent::setUp();
-
-        $this->removeDirectory(Main::getLogPath());
-        $this->removeDirectory(Main::getVarPath() . '/log');
-    }
-
-    protected function tearDown()
-    {
-        $this->removeDirectory(Main::getLogPath());
-        $this->removeDirectory(Main::getVarPath() . '/log');
-
-        parent::tearDown();
-    }
-
     public function testLogPathIsOutsideTheModuleDirectory()
     {
         $this->assertSame(0, strpos(Main::getLogPath(), _PS_ROOT_DIR_));
@@ -95,6 +79,22 @@ class LogLocationTest extends TestCase
 
         $this->assertSame('new', file_get_contents(Main::getLogPath() . '/debug.log'));
         $this->assertFileNotExists("$legacy/debug.log");
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        $this->removeDirectory(Main::getLogPath());
+        $this->removeDirectory(Main::getVarPath() . '/log');
+    }
+
+    protected function tearDown()
+    {
+        $this->removeDirectory(Main::getLogPath());
+        $this->removeDirectory(Main::getVarPath() . '/log');
+
+        parent::tearDown();
     }
 
     private function removeDirectory(string $directory)

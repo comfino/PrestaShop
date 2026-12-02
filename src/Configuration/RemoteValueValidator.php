@@ -172,11 +172,6 @@ final class RemoteValueValidator
         return self::CSS_URL_FOREIGN_HOST;
     }
 
-    private static function normalizeHost(string $host): string
-    {
-        return strtolower(rtrim($host, '.'));
-    }
-
     /**
      * Sanitizes option values about to be persisted. Values are in their storage form (arrays imploded, JSON encoded,
      * as ConfigurationManager::persist() hands them over), so the checks are applied on the decoded value.
@@ -246,5 +241,10 @@ final class RemoteValueValidator
         }
 
         return $options;
+    }
+
+    private static function normalizeHost(string $host): string
+    {
+        return strtolower(rtrim($host, '.'));
     }
 }

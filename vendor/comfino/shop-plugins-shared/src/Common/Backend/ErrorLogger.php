@@ -160,37 +160,6 @@ final class ErrorLogger extends Logger
     }
 
     /**
-     * @param Client $apiClient
-     * @param string $logFilePath
-     * @param string $host
-     * @param string $platform
-     * @param string $modulePath
-     * @param array $environment
-     * @param string $pluginVersion
-     * @param string $platformVersion
-     * @param string $phpVersion
-     * @param ErrorMessageNormalizer $normalizer
-     * @param OutboundRequestQueue|null $outboundQueue
-     * @param SerializerInterface $serializer
-     */
-    private function __construct(Client $apiClient, string $logFilePath, string $host, string $platform, string $modulePath, array $environment, string $pluginVersion, string $platformVersion, string $phpVersion, ErrorMessageNormalizer $normalizer, ?OutboundRequestQueue $outboundQueue = null, ?SerializerInterface $serializer = null)
-    {
-        $serializer = $serializer ?? new Json();
-        $this->apiClient = $apiClient;
-        $this->logFilePath = $logFilePath;
-        $this->host = $host;
-        $this->platform = $platform;
-        $this->modulePath = $modulePath;
-        $this->environment = $environment;
-        $this->pluginVersion = $pluginVersion;
-        $this->platformVersion = $platformVersion;
-        $this->phpVersion = $phpVersion;
-        $this->normalizer = $normalizer;
-        $this->outboundQueue = $outboundQueue;
-        $this->serializer = $serializer;
-    }
-
-    /**
      * @return MonologLogger
      * @throws \Exception
      */
@@ -213,6 +182,7 @@ final class ErrorLogger extends Logger
      * @param string|null $apiRequest
      * @param string|null $apiResponse
      * @param string|null $stackTrace
+     * @param array<string, int|float|bool|string|null> $details
      */
     public function sendError(
         $category,
@@ -223,7 +193,8 @@ final class ErrorLogger extends Logger
         $apiRequestUrl = null,
         $apiRequest = null,
         $apiResponse = null,
-        $stackTrace = null
+        $stackTrace = null,
+        $details = []
     ): void {
         if (preg_match('/Error .*in |Exception .*in /', $errorMessage) && strpos(self::normalizePath($errorMessage), self::normalizePath($this->modulePath)) === false) {
             return;
@@ -244,6 +215,12 @@ final class ErrorLogger extends Logger
         $callEnv = array_merge($this->environment, [
             'caller' => $this->formatContext($this->extractCallerContext()),
         ]);
+
+        $details = $this->sanitizeDetails($details);
+
+        if ($details !== []) {
+            $callEnv['details'] = $details;
+        }
 
         $normalizedMessage = $this->normalizer->normalizeMessage($errorMessage);
         $normalizedTrace = $stackTrace !== null ? $this->normalizer->normalizeStackTrace($stackTrace) : null;
@@ -277,6 +254,10 @@ final class ErrorLogger extends Logger
         ], static function ($value) {
             return $value !== null;
         });
+
+        if ($details !== []) {
+            $logContext['details'] = $details;
+        }
 
         if ($errorsSendingDisabled) {
             $this->logError($logPrefix, $normalizedMessage, $logContext);
@@ -442,24 +423,6 @@ final class ErrorLogger extends Logger
         throw $exception;
     }
 
-    /**
-     * @param array $error
-     * @return bool
-     */
-    private function isRethrownExceptionError(array $error): bool
-    {
-        return $error['file'] . ':' . $error['line'] === $this->rethrownExceptionLocation && strncmp($error['message'], 'Uncaught ', strlen('Uncaught ')) === 0;
-    }
-
-    /**
-     * @param string $path
-     * @return string
-     */
-    private static function normalizePath(string $path): string
-    {
-        return DIRECTORY_SEPARATOR === '/' ? $path : str_replace(DIRECTORY_SEPARATOR, '/', $path);
-    }
-
     public function init(): void
     {
         if (getenv('COMFINO_DEV_ENV') === 'TRUE' && getenv('COMFINO_FORCE_ERRORS_HANDLING') !== 'TRUE') {
@@ -493,6 +456,82 @@ final class ErrorLogger extends Logger
 
         restore_error_handler();
         restore_exception_handler();
+    }
+
+    /**
+     * @param Client $apiClient
+     * @param string $logFilePath
+     * @param string $host
+     * @param string $platform
+     * @param string $modulePath
+     * @param array $environment
+     * @param string $pluginVersion
+     * @param string $platformVersion
+     * @param string $phpVersion
+     * @param ErrorMessageNormalizer $normalizer
+     * @param OutboundRequestQueue|null $outboundQueue
+     * @param SerializerInterface $serializer
+     */
+    private function __construct(Client $apiClient, string $logFilePath, string $host, string $platform, string $modulePath, array $environment, string $pluginVersion, string $platformVersion, string $phpVersion, ErrorMessageNormalizer $normalizer, ?OutboundRequestQueue $outboundQueue = null, ?SerializerInterface $serializer = null)
+    {
+        $serializer = $serializer ?? new Json();
+        $this->apiClient = $apiClient;
+        $this->logFilePath = $logFilePath;
+        $this->host = $host;
+        $this->platform = $platform;
+        $this->modulePath = $modulePath;
+        $this->environment = $environment;
+        $this->pluginVersion = $pluginVersion;
+        $this->platformVersion = $platformVersion;
+        $this->phpVersion = $phpVersion;
+        $this->normalizer = $normalizer;
+        $this->outboundQueue = $outboundQueue;
+        $this->serializer = $serializer;
+    }
+
+    /**
+     * @param array $error
+     * @return bool
+     */
+    private function isRethrownExceptionError(array $error): bool
+    {
+        return $error['file'] . ':' . $error['line'] === $this->rethrownExceptionLocation && strncmp($error['message'], 'Uncaught ', strlen('Uncaught ')) === 0;
+    }
+
+    /**
+     * @param array $details
+     * @return array<string, int|float|bool|string|null>
+     */
+    private function sanitizeDetails(array $details): array
+    {
+        $clean = [];
+
+        foreach ($details as $key => $value) {
+            if (count($clean) >= 16) {
+                break;
+            }
+
+            if (!is_string($key) || preg_match('/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/', $key) !== 1) {
+                continue;
+            }
+
+            if ($value === null || is_int($value) || is_bool($value) || (is_float($value) && is_finite($value)) ||
+                (is_string($value) && mb_strlen($value, 'UTF-8') <= 256)
+            ) {
+                $clean[$key] = $value;
+            }
+        }
+
+        return $clean === [] ? [] : SensitiveDataRedactor::redactStructure($clean);
+    }
+
+    /**
+     * @param string $path
+     * @return string
+     */
+    private static function normalizePath(string $path): string
+    {
+        return DIRECTORY_SEPARATOR === '/' ? $path : str_replace(DIRECTORY_SEPARATOR, '/', $path);
     }
 
     /**

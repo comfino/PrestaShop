@@ -27,6 +27,7 @@
 namespace Comfino\Queue;
 
 use Comfino\Api\ApiHealth;
+use Comfino\Api\ClockOffset;
 use Comfino\Common\Backend\Queue\TenantPauseReporterInterface;
 use Comfino\Configuration\ConfigManager;
 use Comfino\Main;
@@ -73,6 +74,7 @@ final class QueueDiagnostics
             'files_consistent' => $manifest['consistent'],
             'files_manifest_version' => $manifest['version'],
             'files_mismatched' => array_merge($manifest['mismatched'], $manifest['missing']),
+            'clock_offset' => self::getClockOffset(),
         ];
     }
 
@@ -109,6 +111,30 @@ final class QueueDiagnostics
         }
 
         return $pausedShops;
+    }
+
+    /**
+     * Offset of the shop clock against ComfinoPay's, measured at most once per hour.
+     *
+     * @return array{offset: int, within_tolerance: bool, measured_at: string}|null
+     */
+    private static function getClockOffset(): ?array
+    {
+        try {
+            $measurement = ClockOffset::get(true);
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        if ($measurement === null) {
+            return null;
+        }
+
+        return [
+            'offset' => $measurement['offset'],
+            'within_tolerance' => ClockOffset::isWithinTolerance($measurement['offset']),
+            'measured_at' => self::formatTime($measurement['at']),
+        ];
     }
 
     /**

@@ -41,7 +41,7 @@ if (!defined('COMFINO_VERSION')) {
 }
 
 if (!defined('COMFINO_BUILD_TS')) {
-    define('COMFINO_BUILD_TS', 1795858435);
+    define('COMFINO_BUILD_TS', 1796220148);
 }
 
 /* Notice: source code of this script MUST be compatible with PHP 5.6 syntax. */
@@ -74,6 +74,7 @@ class Comfino extends PaymentModule
             'paywallitemdetails',
             'paywalltoken',
             'processqueue',
+            'sdkstatus',
             'selection',
             'transactionstatus',
             'widgetsession',
@@ -122,51 +123,6 @@ class Comfino extends PaymentModule
     }
 
     /**
-     * Determines whether the current request needs full plugin initialization: the module's own REST/front controllers,
-     * the product page (widget banner), cart/order/checkout pages (paywall), the admin dashboard (update notifications)
-     * or the module's own configuration page.
-     *
-     * @return bool
-     */
-    private function needsFullInit()
-    {
-        if (!isset($this->context, $this->context->controller)) {
-            return true;
-        }
-
-        $controller = $this->context->controller;
-
-        if ($this->isOwnModuleController($controller)) {
-            return true;
-        }
-
-        if ($controller instanceof AdminController) {
-            return Tools::getValue('configure') === $this->name || Tools::getValue('controller') === 'AdminDashboard';
-        }
-
-        /* Broader than detectController() on purpose - covers order-opc, order-confirmation, order-detail, etc.,
-           which detectController() deliberately excludes for its own (CSS-gating) purpose but which still belong
-           to the checkout/paywall flow and therefore need full initialization. */
-        $rawPageName = $this->getRawPageName();
-
-        return $rawPageName === 'product' || $rawPageName === 'cart' || strpos($rawPageName, 'order') !== false ||
-            strpos($rawPageName, 'checkout') !== false;
-    }
-
-    /**
-     * Checks whether the currently dispatched controller is one of this module's own REST/front controllers
-     * (configuration sync, transaction status, cache invalidation, payment, script, etc.).
-     *
-     * @return bool
-     */
-    private function isOwnModuleController($controller)
-    {
-        $controllerClass = get_class($controller);
-
-        return strpos($controllerClass, 'Comfino') === 0 && substr($controllerClass, -21) === 'ModuleFrontController';
-    }
-
-    /**
      * @return bool
      */
     public function install()
@@ -183,7 +139,27 @@ class Comfino extends PaymentModule
      */
     public function uninstall()
     {
-        return Comfino\Main::uninstall($this) && parent::uninstall();
+        /* The module's own cleanup never decides whether the module is removed: a failed step is logged and the module
+           is removed anyway, instead of staying installed with its settings already gone. */
+        if (class_exists('Comfino\\Main')) {
+            try {
+                Comfino\Main::uninstall($this);
+            } catch (Exception $e) {
+                Comfino\Main::logUninstallResult(['uninstall: ' . get_class($e)]);
+            } catch (Throwable $e) {
+                Comfino\Main::logUninstallResult(['uninstall: ' . get_class($e)]);
+            }
+        } else {
+            $this->uninstallWithoutModuleFiles();
+        }
+
+        if (!parent::uninstall()) {
+            $this->_errors[] = $this->l('The module could not be uninstalled. Details are in Advanced Parameters > Logs.');
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -194,10 +170,7 @@ class Comfino extends PaymentModule
     public function getContent()
     {
         if (!$this->checkEnvironment(true)) {
-            return
-                base64_decode('PHAgc3R5bGU9ImZvbnQtd2VpZ2h0OiBib2xkOyBjb2xvcjogcmVkIj4=') .
-                $this->_errors[count($this->_errors) - 1] .
-                base64_decode('PC9wPg==');
+            return $this->displayError($this->_errors[count($this->_errors) - 1]);
         }
 
         return Comfino\Main::getContent();
@@ -295,6 +268,11 @@ class Comfino extends PaymentModule
             return;
         }
 
+        if (!Comfino\Configuration\ConfigManager::hasApiKey()) {
+            // Not configured: no ComfinoPay assets, so the shopper's browser contacts nothing.
+            return;
+        }
+
         if (($controller === 'product') && Comfino\Configuration\ConfigManager::isWidgetEnabled()) {
             // Widget initialization script
             $product = $this->context->controller->getProduct();
@@ -332,7 +310,10 @@ class Comfino extends PaymentModule
                 'defer'
             );
 
-            return $configElement;
+            // Reports a widget script that cannot be loaded from the ComfinoPay CDN (no fallback: the widget is informational).
+            Comfino\Main::addEmergencyAssets(false);
+
+            return $configElement . Comfino\Main::renderEmergencyConfigElement(false);
         }
 
         if (in_array($controller, ['cart', 'order', 'checkout'])) {
@@ -341,6 +322,10 @@ class Comfino extends PaymentModule
                 'comfino-item-gate',
                 Comfino\Configuration\ConfigManager::getCheckoutCssUrl()
             );
+
+            /* Local fallback for shoppers who cannot load the ComfinoPay CDN: keeps ComfinoPay selectable without the
+               payment window (its settings are rendered with the payment option). */
+            Comfino\Main::addEmergencyAssets(true);
         }
     }
 
@@ -515,6 +500,95 @@ class Comfino extends PaymentModule
         }
 
         return true;
+    }
+
+    /**
+     * Determines whether the current request needs full plugin initialization: the module's own REST/front controllers,
+     * the product page (widget banner), cart/order/checkout pages (paywall), the admin dashboard (update notifications)
+     * or the module's own configuration page.
+     *
+     * @return bool
+     */
+    private function needsFullInit()
+    {
+        if (!isset($this->context, $this->context->controller)) {
+            return true;
+        }
+
+        $controller = $this->context->controller;
+
+        if ($this->isOwnModuleController($controller)) {
+            return true;
+        }
+
+        if ($controller instanceof AdminController) {
+            return Tools::getValue('configure') === $this->name || Tools::getValue('controller') === 'AdminDashboard';
+        }
+
+        /* Broader than detectController() on purpose - covers order-opc, order-confirmation, order-detail, etc.,
+           which detectController() deliberately excludes for its own (CSS-gating) purpose but which still belong
+           to the checkout/paywall flow and therefore need full initialization. */
+        $rawPageName = $this->getRawPageName();
+
+        return $rawPageName === 'product' || $rawPageName === 'cart' || strpos($rawPageName, 'order') !== false ||
+            strpos($rawPageName, 'checkout') !== false;
+    }
+
+    /**
+     * Checks whether the currently dispatched controller is one of this module's own REST/front controllers
+     * (configuration sync, transaction status, cache invalidation, payment, script, etc.).
+     *
+     * @return bool
+     */
+    private function isOwnModuleController($controller)
+    {
+        $controllerClass = get_class($controller);
+
+        return strpos($controllerClass, 'Comfino') === 0 && substr($controllerClass, -21) === 'ModuleFrontController';
+    }
+
+    /**
+     * Cleanup when the module's classes cannot be loaded (vendor/ missing or unreadable, unsupported PHP or missing
+     * cURL): its configuration rows and tables are removed with plain SQL, so the module can still be uninstalled.
+     * No removal notice is sent: there is no API client without the module's files.
+     *
+     * @return void
+     */
+    private function uninstallWithoutModuleFiles()
+    {
+        $failed = array();
+        $db = Db::getInstance();
+
+        try {
+            $configIds = '(SELECT `id_configuration` FROM `' . _DB_PREFIX_ . 'configuration` WHERE `name` LIKE \'COMFINO\\\\_%\')';
+
+            if (!$db->execute('DELETE FROM `' . _DB_PREFIX_ . 'configuration_lang` WHERE `id_configuration` IN ' . $configIds) ||
+                !$db->execute('DELETE FROM `' . _DB_PREFIX_ . 'configuration` WHERE `name` LIKE \'COMFINO\\\\_%\'')
+            ) {
+                $failed[] = 'configuration_options_delete';
+            }
+
+            foreach (array('comfino_request_queue', 'comfino_order') as $table) {
+                if (!$db->execute('DROP TABLE IF EXISTS `' . _DB_PREFIX_ . $table . '`')) {
+                    $failed[] = $table . '_dropped';
+                }
+            }
+        } catch (Exception $e) {
+            $failed[] = 'database: ' . get_class($e);
+        } catch (Throwable $e) {
+            $failed[] = 'database: ' . get_class($e);
+        }
+
+        PrestaShopLogger::addLog(
+            'ComfinoPay module files were not loadable during uninstall: settings and tables removed with plain SQL'
+            . (count($failed) ? ', steps that failed: ' . implode(', ', $failed) : '')
+            . '. No removal notice was sent.',
+            count($failed) ? 3 : 2,
+            null,
+            'Comfino',
+            null,
+            true
+        );
     }
 
     /**

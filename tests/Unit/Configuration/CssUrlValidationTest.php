@@ -43,20 +43,6 @@ class CssUrlValidationTest extends TestCase
         'COMFINO_WIDGET_CUSTOM_CALCULATOR_CSS_URL',
     ];
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     /**
      * @dataProvider urlProvider
      */
@@ -143,5 +129,19 @@ class CssUrlValidationTest extends TestCase
         $this->assertContains("'COMFINO_WIDGET_CUSTOM_CALCULATOR_CSS_URL',", $settingsForm);
         $this->assertContains('self::validateCustomCssUrl(\\Tools::getValue($customCssUrlOptionName))', $settingsForm);
         $this->assertNotContains('stripos($customCssUrl', $settingsForm);
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 }

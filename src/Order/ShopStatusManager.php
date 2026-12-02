@@ -370,7 +370,10 @@ final class ShopStatusManager
 
             $orderStatusIds = self::getCustomOrderStatusIds();
 
-            if (!($statusesUsed = self::comfinoOrderStatusesUsed($orderStatusIds))) {
+            if ($orderStatusIds === []) {
+                // Nothing to remove (the status options are already gone): an empty list would build "IN ()".
+                $statusesUsed = false;
+            } elseif (!($statusesUsed = self::comfinoOrderStatusesUsed($orderStatusIds))) {
                 // Completely remove statuses only when never used to avoid database inconsistency and corruption.
                 if (self::deleteComfinoOrderStatuses($orderStatusIds)) {
                     $resultStats['statuses_removed'] = $db->Affected_Rows();
@@ -614,6 +617,14 @@ final class ShopStatusManager
     }
 
     /**
+     * Name a status had before the ComfinoPay rebrand ("(ComfinoPay)" suffix was "(Comfino)").
+     */
+    public static function getLegacyStatusName(string $statusName): string
+    {
+        return str_replace('(ComfinoPay)', '(Comfino)', $statusName);
+    }
+
+    /**
      * Retrieves all custom ComfinoPay order status IDs from configuration.
      *
      * @return int[] Array of order state IDs
@@ -659,14 +670,6 @@ final class ShopStatusManager
         }
 
         return $previousOrderStatuses;
-    }
-
-    /**
-     * Name a status had before the ComfinoPay rebrand ("(ComfinoPay)" suffix was "(Comfino)").
-     */
-    public static function getLegacyStatusName(string $statusName): string
-    {
-        return str_replace('(ComfinoPay)', '(Comfino)', $statusName);
     }
 
     /**

@@ -12,18 +12,6 @@ class GetUserSettings extends Base
     public $flags;
 
     /**
-     * @param mixed[]|string|bool|null|float|int $deserializedResponseBody
-     */
-    protected function processResponseBody($deserializedResponseBody): void
-    {
-        $this->checkResponseType($deserializedResponseBody, 'array');
-        $this->checkResponseStructure($deserializedResponseBody, ['flags']);
-        $this->checkResponseType($deserializedResponseBody['flags'], 'array', 'flags');
-
-        $this->flags = $deserializedResponseBody['flags'];
-    }
-
-    /**
      * @param string $flag
      */
     public function hasFlag($flag): bool
@@ -38,5 +26,17 @@ class GetUserSettings extends Base
     public function getFlagAttributes($flag): array
     {
         return is_array($this->flags[$flag] ?? null) ? $this->flags[$flag] : [];
+    }
+
+    /**
+     * @param mixed[]|string|bool|null|float|int $deserializedResponseBody
+     */
+    protected function processResponseBody($deserializedResponseBody): void
+    {
+        $this->checkResponseType($deserializedResponseBody, 'array');
+        $this->checkResponseStructure($deserializedResponseBody, ['flags']);
+        $this->checkResponseType($deserializedResponseBody['flags'], 'array', 'flags');
+
+        $this->flags = $deserializedResponseBody['flags'];
     }
 }

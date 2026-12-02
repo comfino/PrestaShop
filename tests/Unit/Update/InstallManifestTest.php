@@ -38,40 +38,6 @@ class InstallManifestTest extends TestCase
     /** @var string */
     private $moduleDir;
 
-    protected function setUp()
-    {
-        parent::setUp();
-        InstallManifest::reset();
-
-        $this->moduleDir = sys_get_temp_dir() . '/comfino-manifest-test-' . uniqid('', true);
-
-        mkdir($this->moduleDir . '/src/Order', 0777, true);
-        mkdir($this->moduleDir . '/controllers/front', 0777, true);
-
-        file_put_contents($this->moduleDir . '/comfino.php', "<?php // main\n");
-        file_put_contents($this->moduleDir . '/src/Order/StatusAdapter.php', "<?php // 4.5.0\n");
-        file_put_contents($this->moduleDir . '/controllers/front/payment.php', "<?php // payment\n");
-        file_put_contents(
-            $this->moduleDir . '/' . InstallManifest::FILE_NAME,
-            InstallManifest::generate($this->moduleDir, '4.5.0', 1800000000)
-        );
-    }
-
-    protected function tearDown()
-    {
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($this->moduleDir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-
-        foreach ($iterator as $item) {
-            $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
-        }
-
-        rmdir($this->moduleDir);
-        parent::tearDown();
-    }
-
     public function testIntactTreeIsConsistent()
     {
         $check = InstallManifest::check($this->moduleDir, '4.5.0');
@@ -145,5 +111,39 @@ class InstallManifestTest extends TestCase
         $manifest = file_get_contents($this->moduleDir . '/' . InstallManifest::FILE_NAME);
 
         $this->assertContains("if (!defined('_PS_VERSION_')) {\n    exit;\n}", $manifest);
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+        InstallManifest::reset();
+
+        $this->moduleDir = sys_get_temp_dir() . '/comfino-manifest-test-' . uniqid('', true);
+
+        mkdir($this->moduleDir . '/src/Order', 0777, true);
+        mkdir($this->moduleDir . '/controllers/front', 0777, true);
+
+        file_put_contents($this->moduleDir . '/comfino.php', "<?php // main\n");
+        file_put_contents($this->moduleDir . '/src/Order/StatusAdapter.php', "<?php // 4.5.0\n");
+        file_put_contents($this->moduleDir . '/controllers/front/payment.php', "<?php // payment\n");
+        file_put_contents(
+            $this->moduleDir . '/' . InstallManifest::FILE_NAME,
+            InstallManifest::generate($this->moduleDir, '4.5.0', 1800000000)
+        );
+    }
+
+    protected function tearDown()
+    {
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->moduleDir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+
+        foreach ($iterator as $item) {
+            $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+        }
+
+        rmdir($this->moduleDir);
+        parent::tearDown();
     }
 }

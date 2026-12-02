@@ -39,18 +39,6 @@ class CheckoutLabelTest extends TestCase
 {
     const PUBLIC_NAMES = ['PAY_LATER' => 'Kup teraz, zapłać później', 'INSTALLMENTS_ZERO_PERCENT' => 'Raty 0%', 'LEASING' => 'Leasing'];
 
-    protected function setUp()
-    {
-        parent::setUp();
-        TestState::reset();
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-        parent::tearDown();
-    }
-
     /**
      * The five display options are remotely writable and shop-scoped.
      */
@@ -128,6 +116,18 @@ class CheckoutLabelTest extends TestCase
 
         $this->assertContains("'components' => !empty(\$settings['COMFINO_WIDGET_DISABLE_BANNER']) ? 'calculator' : null", $frontendManager);
         $this->assertContains("'triggerSelector' => (\$settings['COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR'] ?? '') ?: null", $frontendManager);
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+        TestState::reset();
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+        parent::tearDown();
     }
 
     private function store(array $values)

@@ -19,6 +19,8 @@ class ProductWidgetScriptHelper
         'loggingToken',
         'trackId',
         'trackingConsent',
+        
+        'consentControl',
         'components',
         'container',
         'widgetTargetSelector',

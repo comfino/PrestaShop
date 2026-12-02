@@ -61,6 +61,18 @@
                 </td>
             </tr>
             <tr>
+                <td>{l s="Shop clock compared with ComfinoPay" mod="comfino"}</td>
+                <td>
+                    {if $queue_diagnostics.clock_offset}
+                        {if $queue_diagnostics.clock_offset.offset > 0}+{/if}{$queue_diagnostics.clock_offset.offset|intval} s
+                        ({l s="measured:" mod="comfino"} {$queue_diagnostics.clock_offset.measured_at|escape:'htmlall':'UTF-8'})
+                        {if !$queue_diagnostics.clock_offset.within_tolerance}
+                            <br><span class="text-danger">{l s="The shop server clock is not set correctly. The ComfinoPay payment window may not load until the server time is corrected." mod="comfino"}</span>
+                        {/if}
+                    {else}&ndash;{/if}
+                </td>
+            </tr>
+            <tr>
                 <td>{l s="Retries of order cancellations" mod="comfino"}</td>
                 <td>{if $queue_diagnostics.queue_enabled}{l s="enabled" mod="comfino"}{else}{l s="disabled" mod="comfino"}{/if}</td>
             </tr>

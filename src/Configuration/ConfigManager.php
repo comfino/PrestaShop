@@ -60,6 +60,7 @@ final class ConfigManager
             'COMFINO_USE_ORDER_REFERENCE' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
             'COMFINO_PAYWALL_DIRECT_REDIRECT' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
             'COMFINO_PAYWALL_TRACKING_CONSENT' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
+            'COMFINO_TRACKING_CONSENT_CONTROL' => ConfigurationManager::OPT_VALUE_TYPE_BOOL,
             'COMFINO_PAYWALL_CUSTOM_CSS_URL' => ConfigurationManager::OPT_VALUE_TYPE_STRING,
         ],
         'sale_settings' => [
@@ -363,39 +364,6 @@ final class ConfigManager
     }
 
     /**
-     * Resolves the active shop-context scope for configuration storage.
-     *
-     * Returns a [scope, idShopGroup, idShop] triple: the scope string keys the per-tenant ConfigurationManager instance,
-     * while the shop/group IDs are forwarded to PrestaShop's Configuration layer. Single-shop installs (Multistore feature
-     * inactive) and the "All Shops" back-office context both resolve to the empty/global scope, so single-shop behavior is
-     * unchanged.
-     *
-     * @return array{0: string, 1: int|null, 2: int|null}
-     */
-    private static function getCurrentShopContext(): array
-    {
-        if (!\Shop::isFeatureActive()) {
-            return ['', null, null];
-        }
-
-        switch (\Shop::getContext()) {
-            case \Shop::CONTEXT_SHOP:
-                $idShop = (int) \Shop::getContextShopID(true);
-                $idShopGroup = (int) \Shop::getContextShopGroupID(true);
-
-                return [self::SCOPE_SHOP_PREFIX . $idShop, $idShopGroup ?: null, $idShop ?: null];
-
-            case \Shop::CONTEXT_GROUP:
-                $idShopGroup = (int) \Shop::getContextShopGroupID(true);
-
-                return [self::SCOPE_GROUP_PREFIX . $idShopGroup, $idShopGroup ?: null, null];
-
-            default: // Shop::CONTEXT_ALL
-                return ['', null, null];
-        }
-    }
-
-    /**
      * @param string[]|null $selectedEnvFields
      *
      * @return string[]
@@ -625,6 +593,16 @@ final class ConfigManager
     }
 
     /**
+     * Whether the ComfinoPay SDK shows shoppers its statistics consent control next to the widget and the payment option.
+     * Only together with the shopper journey statistics; the control, its text and the stored decision belong to the SDK.
+     */
+    public static function isConsentControlEnabled(): bool
+    {
+        return (bool) self::getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT') &&
+            (bool) self::getConfigurationValue('COMFINO_TRACKING_CONSENT_CONTROL');
+    }
+
+    /**
      * Selected financial product types of the checkout label, in priority order, at most MAX_CHECKOUT_PRODUCT_TYPES.
      *
      * @return string[]
@@ -697,6 +675,15 @@ final class ConfigManager
         }
 
         return $apiHost;
+    }
+
+    /**
+     * Whether the service is configured: an API key is set for the active environment. Nothing contacts ComfinoPay
+     * before that (error reports, release check, SDK reports, storefront assets).
+     */
+    public static function hasApiKey(): bool
+    {
+        return trim((string) self::getApiKey()) !== '';
     }
 
     public static function getApiKey(): ?string
@@ -957,19 +944,6 @@ final class ConfigManager
     }
 
     /**
-     * Compose the CDN URL of an SDK bundle served from /sdk/v1/ on the dedicated sdk.* host.
-     * The .min suffix is dropped when COMFINO_DEV_USE_UNMINIFIED_SCRIPTS is on.
-     */
-    private static function resolveSdkScriptUrl(string $scriptFileName): string
-    {
-        if (self::useDevEnvVars() && self::useUnminifiedScripts()) {
-            $scriptFileName = str_replace('.min.js', '.js', $scriptFileName);
-        }
-
-        return FrontendManager::getSdkCdnBaseUrl() . "/sdk/v1/$scriptFileName";
-    }
-
-    /**
      * @return string[]
      */
     public static function getIgnoredStatuses(): array
@@ -1188,6 +1162,7 @@ final class ConfigManager
             'COMFINO_CSP_REPORT_ONLY' => true,
             'COMFINO_PAYWALL_DIRECT_REDIRECT' => false,
             'COMFINO_PAYWALL_TRACKING_CONSENT' => false,
+            'COMFINO_TRACKING_CONSENT_CONTROL' => false,
             'COMFINO_PAYWALL_CUSTOM_CSS_URL' => '',
             'COMFINO_REMOTE_FLAGS' => '',
             'COMFINO_PAYMENT_TEXT_ENABLED' => false,
@@ -1265,6 +1240,52 @@ final class ConfigManager
         }
 
         return $resultStats;
+    }
+
+    /**
+     * Resolves the active shop-context scope for configuration storage.
+     *
+     * Returns a [scope, idShopGroup, idShop] triple: the scope string keys the per-tenant ConfigurationManager instance,
+     * while the shop/group IDs are forwarded to PrestaShop's Configuration layer. Single-shop installs (Multistore feature
+     * inactive) and the "All Shops" back-office context both resolve to the empty/global scope, so single-shop behavior is
+     * unchanged.
+     *
+     * @return array{0: string, 1: int|null, 2: int|null}
+     */
+    private static function getCurrentShopContext(): array
+    {
+        if (!\Shop::isFeatureActive()) {
+            return ['', null, null];
+        }
+
+        switch (\Shop::getContext()) {
+            case \Shop::CONTEXT_SHOP:
+                $idShop = (int) \Shop::getContextShopID(true);
+                $idShopGroup = (int) \Shop::getContextShopGroupID(true);
+
+                return [self::SCOPE_SHOP_PREFIX . $idShop, $idShopGroup ?: null, $idShop ?: null];
+
+            case \Shop::CONTEXT_GROUP:
+                $idShopGroup = (int) \Shop::getContextShopGroupID(true);
+
+                return [self::SCOPE_GROUP_PREFIX . $idShopGroup, $idShopGroup ?: null, null];
+
+            default: // Shop::CONTEXT_ALL
+                return ['', null, null];
+        }
+    }
+
+    /**
+     * Compose the CDN URL of an SDK bundle served from /sdk/v1/ on the dedicated sdk.* host.
+     * The .min suffix is dropped when COMFINO_DEV_USE_UNMINIFIED_SCRIPTS is on.
+     */
+    private static function resolveSdkScriptUrl(string $scriptFileName): string
+    {
+        if (self::useDevEnvVars() && self::useUnminifiedScripts()) {
+            $scriptFileName = str_replace('.min.js', '.js', $scriptFileName);
+        }
+
+        return FrontendManager::getSdkCdnBaseUrl() . "/sdk/v1/$scriptFileName";
     }
 
     /**

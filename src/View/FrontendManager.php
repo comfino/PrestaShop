@@ -136,6 +136,7 @@ final class FrontendManager
                 /* No loggingToken / trackId here: the config is part of the (possibly full-page-cached) product page.
                    The widget script merges the per-visitor values in from the uncached `sessionUrl` endpoint. */
                 'trackingConsent' => (bool) ConfigManager::getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT'),
+                'consentControl' => ConfigManager::isConsentControlEnabled(),
                 'widgetTargetSelector' => $settings['COMFINO_WIDGET_TARGET_SELECTOR'] ?? null,
                 'priceSelector' => $settings['COMFINO_WIDGET_PRICE_SELECTOR'] ?? null,
                 'priceAttribute' => ($settings['COMFINO_WIDGET_PRICE_ATTRIBUTE'] ?? '') ?: null,
@@ -183,12 +184,29 @@ final class FrontendManager
     }
 
     /**
-     * Display an admin notice about the available GitHub version.
+     * @return string|null The address when it is an https URL, null otherwise
+     */
+    public static function getSecureUrl($url): ?string
+    {
+        return is_string($url) && preg_match('#^https://[^\s"\'<>]+$#i', $url) ? $url : null;
+    }
+
+    /**
+     * Display an admin notice about the available release.
      *
      * @return string HTML content for update notice banner
      */
     public static function displayGithubVersionNotice(\Comfino $module): string
     {
+        /* Only staff who can manage the module see the notice (the dismissal is a settings-page action). */
+        try {
+            if (!\Module::getPermissionStatic((int) $module->id, 'configure')) {
+                return '';
+            }
+        } catch (\Throwable $e) {
+            return '';
+        }
+
         $dismissedVersion = \Configuration::get('COMFINO_UPDATE_NOTICE_DISMISSED');
 
         /* Read directly from UpdateManager (its own 24h-cached result) instead of a separate Configuration-backed
@@ -210,6 +228,8 @@ final class FrontendManager
         $updateInfo['description_html'] = !empty($updateInfo['description_html'])
             ? \Tools::purifyHTML($updateInfo['description_html'])
             : '';
+        // The release page link comes from the ComfinoPay API only, and only as a secure address.
+        $updateInfo['release_notes_url'] = self::getSecureUrl($updateInfo['release_notes_url'] ?? null);
 
         // Render the notice template.
         return TemplateManager::renderModuleView(

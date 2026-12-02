@@ -1,0 +1,53 @@
+/* ComfinoPay emergency mode: used only while the ComfinoPay CDN cannot be reached by the shopper's browser.
+   comfino-emergency.js adds comfino-sdk-emergency to <body> and comfino-emergency-option to the PrestaShop 1.7+ payment
+   option. Every rule is scoped to that class, so nothing here applies while the CDN works. The rules win over the CDN
+   stylesheet that hides the ComfinoPay tile until the payment window is ready. */
+
+.comfino-emergency-note {
+    display: none;
+}
+
+/* PrestaShop 1.7+: show the payment option. */
+body.comfino-sdk-emergency .payment-option.comfino-emergency-option {
+    display: block !important;
+}
+
+/* PrestaShop 1.6: show the tile, also when it was marked as failed. */
+body.comfino-sdk-emergency .payment_module.comfino {
+    display: block !important;
+}
+
+body.comfino-sdk-emergency .comfino-payment-method-item__loader,
+body.comfino-sdk-emergency #comfino-paywall-container {
+    display: none !important;
+}
+
+body.comfino-sdk-emergency .comfino-emergency-note {
+    display: block;
+    margin: 0.5em 0;
+}
+
+/* PrestaShop 1.6: the "Go to payment" bar is the only way to submit the ComfinoPay order. */
+body.comfino-sdk-emergency #comfino-payment-bar {
+    display: block !important;
+    margin: 20px 0 0;
+    text-align: center;
+}
+
+body.comfino-sdk-emergency #comfino-payment-form .comfino-payment-btn {
+    display: inline-block;
+    padding: 15px 40px;
+    border: 0;
+    border-radius: 4px;
+    background-color: #87b921;
+    color: #fff;
+    font-size: 18px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+body.comfino-sdk-emergency img[data-comfino-logo],
+body.comfino-sdk-emergency .payment-option.comfino-emergency-option label img {
+    max-height: 30px;
+    width: auto;
+}

@@ -29,6 +29,10 @@ namespace Comfino\View;
 use Comfino\Shop\Order\CartInterface;
 use Comfino\Shop\Order\CartTrait;
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 /**
  * Exposes the protected CartTrait::getCartAsArray() helper to callers outside the API
  * Request hierarchy, so the paywall bootstrap data carries the same cart shape as the API requests.

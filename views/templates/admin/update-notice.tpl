@@ -49,12 +49,17 @@
                admin dashboard (this notice is injected client-side into #dashboard, so it needs the sheet already present). *}
             <div class="comfino-release-description" style="margin-bottom: 10px">{$update_info.description_html nofilter}</div>
         {/if}
+        <p style="margin-bottom: 10px">
+            {l s="Update it in Modules > Module Manager." mod="comfino"}
+        </p>
+        {if $update_info.release_notes_url}
         <p style="margin-bottom: 15px">
-            <a href="{$update_info.release_notes_url|escape:"html":"UTF-8"}" target="_blank" rel="noopener noreferrer" class="btn btn-link" style="padding-left: 0">
+            <a href="{$update_info.release_notes_url|escape:"html":"UTF-8"}" target="_blank" rel="noopener noreferrer" class="btn btn-link comfino-update-notice-release-notes" style="padding-left: 0">
                 <i class="icon-external-link"></i>
-                {l s="View release notes on GitHub" mod="comfino"}
+                {l s="View release notes" mod="comfino"}
             </a>
         </p>
+        {/if}
     </div>
 </div>
 </template>
@@ -74,6 +79,49 @@
 
         if (!button) {
             return;
+        }
+
+        /* Tells the module that the notice was shown or its release notes opened (recorded with dates only and sent to
+           ComfinoPay with the daily release check). Same authenticated POST as the dismissal; failures are ignored. */
+        function recordNoticeEvent(event)
+        {
+            const body = new URLSearchParams();
+
+            body.append('comfino_update_notice_event', event);
+            body.append('comfino_update_notice_version', notice.dataset.version);
+
+            fetch(notice.dataset.dismissUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                keepalive: true,
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: body.toString()
+            }).catch(function () { return null; });
+        }
+
+        // Once a day per version and browser; the module also counts at most one showing per day.
+        const shownKey = 'comfino_update_notice_shown_' + notice.dataset.version;
+        const today = new Date().toISOString().slice(0, 10);
+
+        let reportedToday = false;
+
+        try {
+            reportedToday = window.localStorage.getItem(shownKey) === today;
+            window.localStorage.setItem(shownKey, today);
+        } catch (e) {
+            // Storage unavailable: report anyway.
+        }
+
+        if (!reportedToday) {
+            recordNoticeEvent('shown');
+        }
+
+        const releaseNotesLink = notice.querySelector('.comfino-update-notice-release-notes');
+
+        if (releaseNotesLink) {
+            releaseNotesLink.addEventListener('click', function () {
+                recordNoticeEvent('release_notes');
+            });
         }
 
         button.addEventListener('click', function () {

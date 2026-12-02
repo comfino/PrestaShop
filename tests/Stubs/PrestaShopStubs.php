@@ -68,6 +68,17 @@ if (!class_exists('Configuration', false)) {
         {
             return self::updateValue($key, $values, $html, 0, 0);
         }
+
+        public static function deleteByName($key): bool
+        {
+            foreach (array_keys(self::$values) as $valueKey) {
+                if (strpos($valueKey, $key . '|') === 0) {
+                    unset(self::$values[$valueKey]);
+                }
+            }
+
+            return true;
+        }
     }
 }
 
@@ -345,6 +356,161 @@ if (!class_exists('Carrier', false)) {
         public static function getIdTaxRulesGroupByIdCarrier($idCarrier)
         {
             return 0;
+        }
+    }
+}
+
+if (!class_exists('Order', false)) {
+    class Order
+    {
+        /** @var self[] Orders available to `new Order($id)` by ID. */
+        public static $orders = [];
+        /** @var array[] [order ID, state ID] pairs applied through setCurrentState(), in call order. */
+        public static $stateChanges = [];
+
+        public $id = 0;
+        public $reference = '';
+        public $module = 'comfino';
+        public $id_currency = 1;
+        public $date_add = '2026-12-01 10:00:00';
+        public $total_paid = 0.0;
+        public $total_paid_tax_incl = 0.0;
+        public $total_shipping = 0.0;
+        public $total_shipping_tax_excl = 0.0;
+        public $total_shipping_tax_incl = 0.0;
+        public $carrier_tax_rate = 0.0;
+        /** @var float */
+        public $productsWithTaxes = 0.0;
+        /** @var float */
+        public $productsWithoutTaxes = 0.0;
+        /** @var array */
+        public $products = [];
+        /** @var int */
+        public $currentState = 0;
+        /** @var int[] States applied through setCurrentState() */
+        public $stateLog = [];
+        /** @var array[] id_order_state rows */
+        public $history = [];
+
+        public function __construct($id = null)
+        {
+            if ($id !== null && isset(self::$orders[(int) $id])) {
+                foreach (get_object_vars(self::$orders[(int) $id]) as $name => $value) {
+                    $this->$name = $value;
+                }
+            }
+        }
+
+        public function getCartProducts()
+        {
+            return $this->products;
+        }
+
+        public function getTotalProductsWithTaxes()
+        {
+            return $this->productsWithTaxes;
+        }
+
+        public function getTotalProductsWithoutTaxes()
+        {
+            return $this->productsWithoutTaxes;
+        }
+
+        public function getCurrentState()
+        {
+            return $this->currentState;
+        }
+
+        public function setCurrentState($state)
+        {
+            $this->currentState = (int) $state;
+            $this->stateLog[] = (int) $state;
+            self::$stateChanges[] = [(int) $this->id, (int) $state];
+            $this->history[] = ['id_order_state' => (int) $state];
+        }
+
+        public function getHistory($idLang)
+        {
+            return $this->history;
+        }
+    }
+}
+
+if (!function_exists('pSQL')) {
+    function pSQL($string, $htmlOk = false)
+    {
+        return addslashes((string) $string);
+    }
+}
+
+if (!class_exists('Tools', false)) {
+    class Tools
+    {
+        public static function strtoupper($string)
+        {
+            return mb_strtoupper((string) $string, 'UTF-8');
+        }
+    }
+}
+
+if (!class_exists('Currency', false)) {
+    class Currency
+    {
+        public $id = 0;
+        public $iso_code = 'PLN';
+
+        public function __construct($id = null)
+        {
+            $this->id = (int) $id;
+        }
+    }
+}
+
+if (!class_exists('OrderState', false)) {
+    class OrderState
+    {
+        public $id = 0;
+        public $name = 'Test status';
+
+        public function __construct($id = null, $idLang = null)
+        {
+            $this->id = (int) $id;
+        }
+    }
+}
+
+if (!class_exists('Message', false)) {
+    class Message
+    {
+        /** @var array[] Messages added through add(), in call order. */
+        public static $added = [];
+
+        public $message = '';
+        public $id_cart = 0;
+        public $id_customer = 0;
+        public $id_order = 0;
+        public $private = 0;
+
+        public function add()
+        {
+            self::$added[] = get_object_vars($this);
+
+            return true;
+        }
+    }
+}
+
+if (!class_exists('PrestaShopLogger', false)) {
+    class PrestaShopLogger
+    {
+        /** @var array[] Entries added through addLog(), in call order. */
+        public static $entries = [];
+
+        public static function addLog($message, $severity = 1, $errorCode = null, $objectType = null, $objectId = null, $allowDuplicate = false)
+        {
+            self::$entries[] = ['message' => $message, 'severity' => $severity, 'objectType' => $objectType];
+
+            return true;
         }
     }
 }

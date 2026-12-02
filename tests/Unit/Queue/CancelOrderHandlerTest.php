@@ -41,22 +41,6 @@ class CancelOrderHandlerTest extends TestCase
     /** @var array<int, array{0: bool|null, 1: string|null, 2: string}> Credentials and order ID of each cancelOrder() call. */
     private $calls = [];
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-
-        $this->calls = [];
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testUnscopedRequestUsesCurrentConfiguration()
     {
         $this->createHandler()->execute(['orderId' => 'ABC123', 'idOrder' => 42]);
@@ -151,6 +135,22 @@ class CancelOrderHandlerTest extends TestCase
         $this->createHandler()->executeForTenant(['orderId' => '42', 'idOrder' => 42], null);
 
         $this->assertSame([], $this->calls);
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+
+        $this->calls = [];
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     private function createHandler(): CancelOrderHandler

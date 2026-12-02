@@ -21,6 +21,11 @@ final class StatusApplicationContext
     private $depth = 0;
 
     /**
+     * @var \Comfino\Common\Shop\Order\StatusNotificationData|null
+     */
+    private $notificationData;
+
+    /**
      * @param string $scope
      * @return self
      */
@@ -59,14 +64,6 @@ final class StatusApplicationContext
         return false;
     }
 
-    /**
-     * @param string $scope
-     */
-    private function __construct(string $scope = '')
-    {
-        $this->scope = $scope;
-    }
-
     public function getScope(): string
     {
         return $this->scope;
@@ -75,17 +72,26 @@ final class StatusApplicationContext
     /**
      * @template T
      * @param callable(): T $callback
+     * @param StatusNotificationData|null $notificationData
      * @return T
      */
-    public function apply(callable $callback)
+    public function apply(callable $callback, ?StatusNotificationData $notificationData = null)
     {
+        $previousData = $this->notificationData;
+        $this->notificationData = $notificationData;
         $this->depth++;
 
         try {
             return $callback();
         } finally {
             $this->depth--;
+            $this->notificationData = $previousData;
         }
+    }
+
+    public function getNotificationData(): ?StatusNotificationData
+    {
+        return $this->notificationData;
     }
 
     public function isActiveInScope(): bool
@@ -96,5 +102,13 @@ final class StatusApplicationContext
     public function getDepth(): int
     {
         return $this->depth;
+    }
+
+    /**
+     * @param string $scope
+     */
+    private function __construct(string $scope = '')
+    {
+        $this->scope = $scope;
     }
 }

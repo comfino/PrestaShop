@@ -102,51 +102,6 @@ final class ApiService
         self::getEndpointManager();
     }
 
-    private static function registerEndpoints(RestEndpointManager $endpointManager): void
-    {
-        $endpointManager->registerEndpoint(
-            new StatusNotification(
-                'transactionStatus',
-                self::getControllerUrl('transactionstatus', [], false),
-                StatusManager::getInstance(new StatusAdapter(), ConfigManager::getCurrentScope()),
-                ConfigManager::getForbiddenStatuses(),
-                ConfigManager::getIgnoredStatuses()
-            )
-        );
-
-        $endpointManager->registerEndpoint(
-            new Configuration(
-                'configuration',
-                self::getControllerUrl('configuration', [], false),
-                ConfigManager::getInstance(),
-                DebugLogger::getLoggerInstance(),
-                'PrestaShop',
-                ...array_merge(
-                    array_values(
-                        ConfigManager::getEnvironmentInfo(
-                            ['shop_version', 'plugin_version', 'plugin_build_ts', 'database_version']
-                        )
-                    ),
-                    [SettingsForm::DEBUG_LOG_NUM_LINES], // $debugLogNumLines
-                    [null], // $shopExtraVariables
-                    [
-                        static function (): ?array {
-                            return ShopEnvironmentReporter::getReportArray();
-                        },
-                    ] // $shopEnvironmentReportProvider
-                )
-            )
-        );
-
-        $endpointManager->registerEndpoint(
-            new CacheInvalidate(
-                'cacheInvalidate',
-                self::getControllerUrl('cacheinvalidate', [], false),
-                CacheManager::getCachePool()
-            )
-        );
-    }
-
     public static function getControllerUrl(
         string $controllerName,
         array $params = [],
@@ -263,6 +218,51 @@ final class ApiService
                 return is_string($key);
             },
             ARRAY_FILTER_USE_KEY
+        );
+    }
+
+    private static function registerEndpoints(RestEndpointManager $endpointManager): void
+    {
+        $endpointManager->registerEndpoint(
+            new StatusNotification(
+                'transactionStatus',
+                self::getControllerUrl('transactionstatus', [], false),
+                StatusManager::getInstance(new StatusAdapter(), ConfigManager::getCurrentScope()),
+                ConfigManager::getForbiddenStatuses(),
+                ConfigManager::getIgnoredStatuses()
+            )
+        );
+
+        $endpointManager->registerEndpoint(
+            new Configuration(
+                'configuration',
+                self::getControllerUrl('configuration', [], false),
+                ConfigManager::getInstance(),
+                DebugLogger::getLoggerInstance(),
+                'PrestaShop',
+                ...array_merge(
+                    array_values(
+                        ConfigManager::getEnvironmentInfo(
+                            ['shop_version', 'plugin_version', 'plugin_build_ts', 'database_version']
+                        )
+                    ),
+                    [SettingsForm::DEBUG_LOG_NUM_LINES], // $debugLogNumLines
+                    [null], // $shopExtraVariables
+                    [
+                        static function (): ?array {
+                            return ShopEnvironmentReporter::getReportArray();
+                        },
+                    ] // $shopEnvironmentReportProvider
+                )
+            )
+        );
+
+        $endpointManager->registerEndpoint(
+            new CacheInvalidate(
+                'cacheInvalidate',
+                self::getControllerUrl('cacheinvalidate', [], false),
+                CacheManager::getCachePool()
+            )
         );
     }
 

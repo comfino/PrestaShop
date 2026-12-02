@@ -37,24 +37,6 @@ use PHPUnit\Framework\TestCase;
  */
 class LoanSelectionTest extends TestCase
 {
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-        CacheManager::init('');
-        putenv('COMFINO_DEV_ENV=TRUE'); // Keeps the shared ErrorLogger from sending anything.
-    }
-
-    protected function tearDown()
-    {
-        putenv('COMFINO_DEV_ENV');
-        CacheManager::init('');
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     /**
      * @dataProvider selectionProvider
      */
@@ -196,6 +178,7 @@ class LoanSelectionTest extends TestCase
             'type' => [['PAY_LATER', 1], LoanSelection::REASON_TYPE_NOT_OFFERED, 'Selected: PAY_LATER, 1 months. Used: CONVENIENT_INSTALLMENTS, 36 months. The selected financing type is not offered'],
             'recovered' => [['CONVENIENT_INSTALLMENTS', 36], LoanSelection::REASON_RECOVERED, 'earlier choice of the shopper'],
             'defaulted' => [null, LoanSelection::REASON_DEFAULTED, 'Selected: none. Used: CONVENIENT_INSTALLMENTS, 36 months. No usable selection'],
+            'payment window not loaded' => [null, LoanSelection::REASON_SDK_UNAVAILABLE, 'Selected: none. Used: CONVENIENT_INSTALLMENTS, 36 months. The ComfinoPay payment window could not be loaded'],
         ];
     }
 
@@ -324,6 +307,50 @@ class LoanSelectionTest extends TestCase
         $selectionController = file_get_contents(__DIR__ . '/../../../controllers/front/selection.php');
 
         $this->assertContains('LoanSelection::getCartTotal($cart)', $selectionController);
+    }
+
+    /**
+     * When the checkout says the payment window could not be loaded, neither the posted nor the stored selection is
+     * used, the default offer goes out with its own reason and report code, and the not-posted report is not sent.
+     * Direct redirect mode is not an emergency.
+     */
+    public function testPaymentControllerUsesTheDefaultOfferWhenThePaymentWindowFailed()
+    {
+        $controller = file_get_contents(__DIR__ . '/../../../controllers/front/payment.php');
+
+        $this->assertContains("\$sdkUnavailable = Tools::getValue('comfino_sdk_unavailable') === '1';", $controller);
+        $this->assertContains('$sdkEmergency = $sdkUnavailable && !$directRedirect;', $controller);
+        $this->assertRegExp('/if \(\$sdkEmergency\) \{\s*\$postedSelection = null;\s*\$storedSelection = null;/', $controller);
+        $this->assertRegExp('/\$substitutionReason = LoanSelection::REASON_SDK_UNAVAILABLE;\s*LoanSelection::reportNotPosted\(LoanSelection::CODE_SDK_UNAVAILABLE/', $controller);
+        $this->assertContains("&& !\$directRedirect && !\$sdkEmergency) {", $controller);
+    }
+
+    public function testEmergencyResolutionIsTheDefaultOffer()
+    {
+        $offers = LoanSelection::normalizeOffers([$this->product('CONVENIENT_INSTALLMENTS', 36, [12, 24, 36])]);
+        $resolution = LoanSelection::resolve(null, null, $offers);
+
+        $this->assertSame(['CONVENIENT_INSTALLMENTS', 36], $resolution['selection']);
+        $this->assertSame('default', $resolution['source']);
+        $this->assertNull($resolution['requested']);
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+        CacheManager::init('');
+        putenv('COMFINO_DEV_ENV=TRUE'); // Keeps the shared ErrorLogger from sending anything.
+    }
+
+    protected function tearDown()
+    {
+        putenv('COMFINO_DEV_ENV');
+        CacheManager::init('');
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     private function product($type, $loanTerm, array $parameterTerms)

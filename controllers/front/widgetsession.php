@@ -25,6 +25,7 @@
  */
 
 use Comfino\Configuration\ConfigManager;
+use Comfino\Sdk\SdkAvailability;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -62,6 +63,11 @@ class ComfinoWidgetSessionModuleFrontController extends ModuleFrontController
                 } catch (\Throwable $e) {
                     // The overlay is optional: the widget keeps the values of the page.
                 }
+            }
+
+            // Shoppers cannot load the ComfinoPay CDN (the product page itself may come from a full-page cache).
+            if (SdkAvailability::isUnavailable()) {
+                $values['sdkUnavailable'] = true;
             }
 
             $values = array_filter(

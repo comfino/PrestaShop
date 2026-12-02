@@ -133,24 +133,6 @@ final class SensitiveDataRedactor
         return $truncated;
     }
 
-    private static function utf8SequenceLength(int $byte): int
-    {
-        if ($byte < 0x80) {
-            return 1;
-        }
-        if (($byte & 0xE0) === 0xC0) {
-            return 2;
-        }
-        if (($byte & 0xF0) === 0xE0) {
-            return 3;
-        }
-        if (($byte & 0xF8) === 0xF0) {
-            return 4;
-        }
-
-        return 1;
-    }
-
     public static function redactJsonString(string $payload): string
     {
         if ($payload === '') {
@@ -192,6 +174,24 @@ final class SensitiveDataRedactor
         }
 
         return $result;
+    }
+
+    private static function utf8SequenceLength(int $byte): int
+    {
+        if ($byte < 0x80) {
+            return 1;
+        }
+        if (($byte & 0xE0) === 0xC0) {
+            return 2;
+        }
+        if (($byte & 0xF0) === 0xE0) {
+            return 3;
+        }
+        if (($byte & 0xF8) === 0xF0) {
+            return 4;
+        }
+
+        return 1;
     }
 
     private static function isSensitiveKey(string $key): bool

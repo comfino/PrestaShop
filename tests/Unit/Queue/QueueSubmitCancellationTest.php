@@ -49,29 +49,6 @@ class QueueSubmitCancellationTest extends TestCase
     /** @var RecordingCancelHandler */
     private $handler;
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-
-        $this->storage = new InMemoryQueueStorage();
-        $this->handler = new RecordingCancelHandler();
-
-        $queue = (new OutboundRequestQueueFactory())->create($this->storage, ['cancel_order' => $this->handler]);
-
-        $property = new \ReflectionProperty(QueueBootstrap::class, 'outboundQueue');
-        $property->setAccessible(true);
-        $property->setValue(null, $queue);
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testSentInlineWithoutQueueing()
     {
         $this->assertSame(SubmitResult::SENT_IMMEDIATELY, QueueBootstrap::submitCancellation('ABC123', 42, 1));
@@ -142,6 +119,29 @@ class QueueSubmitCancellationTest extends TestCase
 
         $this->assertNull(QueueBootstrap::submitCancellation('42', 42, 1));
         $this->assertSame([], $this->handler->calls);
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+
+        $this->storage = new InMemoryQueueStorage();
+        $this->handler = new RecordingCancelHandler();
+
+        $queue = (new OutboundRequestQueueFactory())->create($this->storage, ['cancel_order' => $this->handler]);
+
+        $property = new \ReflectionProperty(QueueBootstrap::class, 'outboundQueue');
+        $property->setAccessible(true);
+        $property->setValue(null, $queue);
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 }
 

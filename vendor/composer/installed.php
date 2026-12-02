@@ -3,7 +3,7 @@
         'name' => 'comfino/prestashop',
         'pretty_version' => 'dev-master',
         'version' => 'dev-master',
-        'reference' => 'c750f365cc23b59c415a89360ecd8d783e59bd9b',
+        'reference' => '44e920b8fa9b03856c35b7d65f282dd7960908a1',
         'type' => 'prestashop-module',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -58,7 +58,7 @@
         'comfino/prestashop' => array(
             'pretty_version' => 'dev-master',
             'version' => 'dev-master',
-            'reference' => 'c750f365cc23b59c415a89360ecd8d783e59bd9b',
+            'reference' => '44e920b8fa9b03856c35b7d65f282dd7960908a1',
             'type' => 'prestashop-module',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
@@ -67,7 +67,7 @@
         'comfino/shop-plugins-shared' => array(
             'pretty_version' => 'dev-master',
             'version' => 'dev-master',
-            'reference' => '7cd98c0b67c82f4a59b34253ce63b5419a0d8994',
+            'reference' => 'c69fbe92af191ffea1c40dbb961a0bce4c760fac',
             'type' => 'library',
             'install_path' => __DIR__ . '/../comfino/shop-plugins-shared',
             'aliases' => array(

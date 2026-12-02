@@ -72,42 +72,6 @@ class QueueReportingTest extends TestCase
     /** @var OutboundRequestQueue */
     private $queue;
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-
-        $this->storage = new ReportingQueueStorage();
-        $this->handler = new ScriptedCancelHandler();
-        $this->deadLetters = new RecordingDeadLetters();
-        $this->pauses = new RecordingPauses();
-        $this->clock = new MovableClock(1800000000);
-
-        // As QueueBootstrap::getOutboundQueue() builds it: default classifier, one failure pauses a shop.
-        $this->queue = (new OutboundRequestQueueFactory())->create(
-            $this->storage,
-            [CancelOrderHandler::OPERATION_TYPE => $this->handler],
-            null,
-            $this->deadLetters,
-            $this->clock,
-            null,
-            10,
-            null,
-            60,
-            3600,
-            1,
-            $this->pauses
-        );
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     /**
      * @dataProvider alreadyDoneProvider
      */
@@ -301,6 +265,42 @@ class QueueReportingTest extends TestCase
         $this->assertNotFalse($switchCheck);
         $this->assertNotFalse($drain);
         $this->assertLessThan($drain, $switchCheck);
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+
+        $this->storage = new ReportingQueueStorage();
+        $this->handler = new ScriptedCancelHandler();
+        $this->deadLetters = new RecordingDeadLetters();
+        $this->pauses = new RecordingPauses();
+        $this->clock = new MovableClock(1800000000);
+
+        // As QueueBootstrap::getOutboundQueue() builds it: default classifier, one failure pauses a shop.
+        $this->queue = (new OutboundRequestQueueFactory())->create(
+            $this->storage,
+            [CancelOrderHandler::OPERATION_TYPE => $this->handler],
+            null,
+            $this->deadLetters,
+            $this->clock,
+            null,
+            10,
+            null,
+            60,
+            3600,
+            1,
+            $this->pauses
+        );
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     private function submit()
