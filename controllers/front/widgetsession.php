@@ -55,6 +55,18 @@ class ComfinoWidgetSessionModuleFrontController extends ModuleFrontController
         if ($this->module instanceof Comfino && $this->module->active && ConfigManager::isWidgetEnabled()) {
             $values = ConfigManager::getWidgetSessionValues();
 
+            try {
+                $values += ConfigManager::getWidgetCartSessionValues();
+            } catch (\Throwable $e) {
+                // The overlay is optional: the widget keeps the values of the page.
+            }
+
+            try {
+                $values += ConfigManager::getWidgetFlagSessionValues();
+            } catch (\Throwable $e) {
+                // The overlay is optional: the widget shows no promotion line.
+            }
+
             $productId = (int) Tools::getValue('productId', Tools::getValue('product_id', 0));
 
             if ($productId > 0) {

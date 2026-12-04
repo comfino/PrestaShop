@@ -36,6 +36,7 @@ use Comfino\Common\Shop\Product\CategoryTree;
 use Comfino\DebugLogger;
 use Comfino\Extended\Api\Serializer\Json as JsonSerializer;
 use Comfino\FinancialProduct\ProductTypesListTypeEnum;
+use Comfino\Order\LoanSelection;
 use Comfino\Order\OrderManager;
 use Comfino\Order\ShopStatusManager;
 use Comfino\Extended\Auth\PaywallAuthTokenGenerator;
@@ -235,6 +236,9 @@ final class ConfigManager
     private const REMOTE_FLAGS_CACHE_KEY = 'remote_flag_attributes';
     // Daily refresh as a fallback when cache invalidation does not reach the shop.
     private const REMOTE_FLAGS_MAX_TTL = 86400;
+
+    /* Cart lines sent to the product page widget; a larger cart only needs its total for the threshold. */
+    private const WIDGET_CART_ITEMS_LIMIT = 50;
     private const REMOTE_FLAGS_FAILURE_TTL = 300;
     private const REMOTE_FLAG_NAME_PATTERN = '/^[A-Z0-9_]{1,64}$/';
 
@@ -1099,6 +1103,71 @@ final class ConfigManager
         }
 
         return $values;
+    }
+
+    /**
+     * Cart of the current visitor for the uncached session endpoint: the total the shopper would pay now (grosze, the
+     * same definition as at checkout), the number of items and the items in a basic form (name, unit price in grosze,
+     * quantity, category name). Empty when the visitor has no cart, or it is empty. Never part of the widget config
+     * embedded in the page, which may be served from a full-page cache.
+     *
+     * @return array{cartTotal?: int, cartItemsCount?: int, cartItems?: array<int, array{name: string, price: int, quantity: int, category: string}>}
+     */
+    public static function getWidgetCartSessionValues(): array
+    {
+        $cart = \Context::getContext()->cart;
+
+        if (!\Validate::isLoadedObject($cart)) {
+            return [];
+        }
+
+        $itemsCount = (int) $cart->nbProducts();
+
+        if ($itemsCount <= 0) {
+            return [];
+        }
+
+        $values = ['cartTotal' => LoanSelection::getCartTotal($cart), 'cartItemsCount' => $itemsCount];
+
+        try {
+            $products = OrderManager::getShopCart($cart, 0, true)->getAsArray()['products'] ?? [];
+        } catch (\Throwable $e) {
+            // The total is enough for the threshold; the item list is optional.
+            return $values;
+        }
+
+        $values['cartItems'] = [];
+
+        foreach (array_slice($products, 0, self::WIDGET_CART_ITEMS_LIMIT) as $product) {
+            $values['cartItems'][] = [
+                'name' => mb_substr((string) ($product['name'] ?? ''), 0, 255),
+                'price' => (int) ($product['price'] ?? 0),
+                'quantity' => (int) ($product['quantity'] ?? 0),
+                'category' => mb_substr((string) ($product['category'] ?? ''), 0, 255),
+            ];
+        }
+
+        return $values;
+    }
+
+    /**
+     * Flag attributes (promotion included) for the uncached session endpoint, so a product page served from a full-page
+     * cache never shows a promotion or a flag that has changed or ended. Same data the checkout receives; an entry
+     * without attributes is sent as an empty object.
+     *
+     * @return array{flagAttributes?: array<string, object>}
+     */
+    public static function getWidgetFlagSessionValues(): array
+    {
+        $flagAttributes = [];
+
+        foreach (self::getRemoteFlagAttributes() as $flagName => $attributes) {
+            if (is_array($attributes)) {
+                $flagAttributes[$flagName] = (object) $attributes;
+            }
+        }
+
+        return $flagAttributes !== [] ? ['flagAttributes' => $flagAttributes] : [];
     }
 
     public static function getConfigurationValues(string $optionsGroup, array $optionsToReturn = []): array

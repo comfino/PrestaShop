@@ -44,6 +44,20 @@ class WidgetCacheSafetyTest extends TestCase
         $this->assertContains('no-store', $controller);
         $this->assertContains('Pragma: no-cache', $controller);
         $this->assertContains('getWidgetSessionValues', $controller);
+        $this->assertContains('getWidgetCartSessionValues', $controller);
+        $this->assertContains('getWidgetFlagSessionValues', $controller);
+    }
+
+    public function testCartTotalIsServedOnlyBySessionEndpoint()
+    {
+        $frontendManager = file_get_contents(self::ROOT . '/src/View/FrontendManager.php');
+        $configManager = file_get_contents(self::ROOT . '/src/Configuration/ConfigManager.php');
+
+        $this->assertContains("'cartTotal' => LoanSelection::getCartTotal(\$cart)", $configManager);
+        $this->assertNotContains('cartTotal', $frontendManager);
+        $this->assertNotContains("'CART_TOTAL'", $configManager);
+        $this->assertNotContains('cartItems', $frontendManager);
+        $this->assertNotContains('flagAttributes', $frontendManager);
     }
 
     public function testWidgetConfigCarriesNoPerVisitorValue()
