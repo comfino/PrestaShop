@@ -213,9 +213,6 @@ final class ConfigManager
         'COMFINO_API_QUEUE_TIMEOUT',
     ];
 
-    /** At most this many financial product names are shown in the checkout payment label. */
-    public const MAX_CHECKOUT_PRODUCT_TYPES = 2;
-
     /** Priority of financial product types in the checkout payment label (remotely writable). */
     private const DEFAULT_CHECKOUT_PRODUCT_TYPES_ORDER = [
         'INSTALLMENTS_ZERO_PERCENT',
@@ -563,8 +560,8 @@ final class ConfigManager
 
     /**
      * Text of the ComfinoPay payment option rendered by PrestaShop: the merchant's text, or the public names of the
-     * selected financial product types joined with " | ". Falls back to the text when no type is selected or the
-     * names cannot be read.
+     * selected financial product types joined with ", ". Falls back to the text when no type is selected or the names
+     * cannot be read.
      *
      * @param array<string, string> $publicNames Public product type names by code
      */
@@ -584,7 +581,7 @@ final class ConfigManager
             }
         }
 
-        return $names !== [] ? implode(' | ', $names) : $paymentText;
+        return $names !== [] ? implode(', ', $names) : $paymentText;
     }
 
     public static function isPaymentTextEnabled(): bool
@@ -603,7 +600,7 @@ final class ConfigManager
     }
 
     /**
-     * Selected financial product types of the checkout label, in priority order, at most MAX_CHECKOUT_PRODUCT_TYPES.
+     * Selected financial product types of the checkout label, in priority order.
      *
      * @return string[]
      */
@@ -621,14 +618,13 @@ final class ConfigManager
     }
 
     /**
-     * Sorts product type codes by the checkout label priority, unknown codes last, and keeps the first
-     * MAX_CHECKOUT_PRODUCT_TYPES.
+     * Sorts product type codes by the checkout label priority, unknown codes last.
      *
      * @param string[] $productTypes
      *
      * @return string[]
      */
-    public static function sortByCheckoutPriority(array $productTypes, bool $limit = true): array
+    public static function sortByCheckoutPriority(array $productTypes): array
     {
         $order = self::getConfigurationValue('COMFINO_CHECKOUT_PRODUCT_TYPES_ORDER');
 
@@ -642,7 +638,7 @@ final class ConfigManager
             return ($priority[$first] ?? PHP_INT_MAX) <=> ($priority[$second] ?? PHP_INT_MAX);
         });
 
-        return $limit ? array_slice($productTypes, 0, self::MAX_CHECKOUT_PRODUCT_TYPES) : $productTypes;
+        return $productTypes;
     }
 
     public static function getLogoApiHost(): string

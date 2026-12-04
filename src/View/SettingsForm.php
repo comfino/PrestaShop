@@ -643,10 +643,7 @@ final class SettingsForm
                                     'id' => 'key',
                                     'name' => 'name',
                                 ],
-                                'desc' => sprintf(
-                                    Main::translate('Used when the custom payment text is disabled. Select up to %d.'),
-                                    ConfigManager::MAX_CHECKOUT_PRODUCT_TYPES
-                                ),
+                                'desc' => Main::translate('Used when the custom payment text is disabled.'),
                             ],
                             [
                                 'type' => 'text',
@@ -1517,7 +1514,7 @@ final class SettingsForm
 
         $sorted = [];
 
-        foreach (ConfigManager::sortByCheckoutPriority(array_keys($productTypes), false) as $productType) {
+        foreach (ConfigManager::sortByCheckoutPriority(array_keys($productTypes)) as $productType) {
             $sorted[] = $productTypes[$productType];
         }
 

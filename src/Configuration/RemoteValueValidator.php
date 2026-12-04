@@ -221,10 +221,6 @@ final class RemoteValueValidator
                         return is_string($code) && preg_match(self::PRODUCT_TYPE_PATTERN, $code) === 1;
                     }))) : [];
 
-                    if ($name === 'COMFINO_CHECKOUT_PRODUCT_TYPES') {
-                        $filtered = array_slice($filtered, 0, ConfigManager::MAX_CHECKOUT_PRODUCT_TYPES);
-                    }
-
                     $options[$name] = is_string($value) ? implode(',', $filtered) : $filtered;
 
                     break;

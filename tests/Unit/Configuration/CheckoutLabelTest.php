@@ -71,7 +71,7 @@ class CheckoutLabelTest extends TestCase
     {
         $this->store(['COMFINO_PAYMENT_TEXT_ENABLED' => '', 'COMFINO_PAYMENT_TEXT' => 'ComfinoPay', 'COMFINO_CHECKOUT_PRODUCT_TYPES' => 'PAY_LATER,INSTALLMENTS_ZERO_PERCENT']);
 
-        $this->assertSame('Raty 0% | Kup teraz, zapłać później', ConfigManager::getPaymentMethodLabelText(self::PUBLIC_NAMES));
+        $this->assertSame('Raty 0%, Kup teraz, zapłać później', ConfigManager::getPaymentMethodLabelText(self::PUBLIC_NAMES));
         $this->assertSame(['INSTALLMENTS_ZERO_PERCENT', 'PAY_LATER'], ConfigManager::getPaymentMethodLabel());
     }
 
@@ -87,15 +87,11 @@ class CheckoutLabelTest extends TestCase
         $this->assertSame('ComfinoPay', ConfigManager::getPaymentMethodLabelText([]), 'Names not available.');
     }
 
-    public function testAtMostTwoProductsAreUsed()
+    public function testAllSelectedProductsAreKeptInPriorityOrder()
     {
         $this->assertSame(
-            ['INSTALLMENTS_ZERO_PERCENT', 'PAY_LATER'],
-            ConfigManager::sortByCheckoutPriority(['LEASING', 'PAY_LATER', 'INSTALLMENTS_ZERO_PERCENT'])
-        );
-        $this->assertSame(
             ['INSTALLMENTS_ZERO_PERCENT', 'PAY_LATER', 'LEASING', 'UNKNOWN_TYPE'],
-            ConfigManager::sortByCheckoutPriority(['UNKNOWN_TYPE', 'LEASING', 'PAY_LATER', 'INSTALLMENTS_ZERO_PERCENT'], false)
+            ConfigManager::sortByCheckoutPriority(['UNKNOWN_TYPE', 'LEASING', 'PAY_LATER', 'INSTALLMENTS_ZERO_PERCENT'])
         );
     }
 
@@ -106,7 +102,7 @@ class CheckoutLabelTest extends TestCase
             'COMFINO_CHECKOUT_PRODUCT_TYPES_ORDER' => ['LEASING', 'bad code', 'PAY_LATER'],
         ]);
 
-        $this->assertSame('PAY_LATER,LEASING', $sanitized['COMFINO_CHECKOUT_PRODUCT_TYPES']);
+        $this->assertSame('PAY_LATER,LEASING,BLIK', $sanitized['COMFINO_CHECKOUT_PRODUCT_TYPES']);
         $this->assertSame(['LEASING', 'PAY_LATER'], $sanitized['COMFINO_CHECKOUT_PRODUCT_TYPES_ORDER']);
     }
 

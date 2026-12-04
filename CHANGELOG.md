@@ -7,7 +7,7 @@
 - Error reports are kept and sent again when ComfinoPay is temporarily unreachable.
 - The Plugin diagnostics tab shows the connection state, waiting cancellations and whether all module files come from the same version; a back office notice appears when cancellations are on hold.
 - ComfinoPay stays available as a simple payment method when the payment window cannot be loaded.
-- The checkout payment label can show up to two financing offer names.
+- The checkout payment label can show the names of the selected financing offers, separated by commas.
 - Added a standalone-calculator mode for the price widget.
 - Added shopper journey statistics settings, including an optional consent checkbox for shops without their own cookie banner.
 - Module errors also appear in Advanced Parameters > Logs, without personal data.
