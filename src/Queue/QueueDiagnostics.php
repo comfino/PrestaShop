@@ -28,6 +28,7 @@ namespace Comfino\Queue;
 
 use Comfino\Api\ApiHealth;
 use Comfino\Api\ClockOffset;
+use Comfino\Common\Backend\Queue\ReportErrorHandler;
 use Comfino\Common\Backend\Queue\TenantPauseReporterInterface;
 use Comfino\Configuration\ConfigManager;
 use Comfino\Main;
@@ -54,7 +55,8 @@ final class QueueDiagnostics
 
         return [
             'queue_enabled' => ConfigManager::isRetryQueueEnabled(),
-            'pending_total' => QueueBootstrap::getPendingCount(),
+            'pending_total' => QueueBootstrap::getPendingCount(null, CancelOrderHandler::OPERATION_TYPE),
+            'pending_reports' => QueueBootstrap::getPendingCount(null, ReportErrorHandler::OPERATION_TYPE),
             'pending_by_shop' => self::getPendingByShop(),
             'last_success' => self::formatTime($health['last_success']),
             'last_failure' => self::formatTime($health['last_failure']),
@@ -98,7 +100,7 @@ final class QueueDiagnostics
 
             /* '' is the unscoped partition (RetryQueueStorageInterface::UNSCOPED_TENANT): only the rows stored without a
                shop, not every shop's rows. */
-            if (QueueBootstrap::getPendingCount($tenantKey) === 0) {
+            if (QueueBootstrap::getPendingCount($tenantKey, CancelOrderHandler::OPERATION_TYPE) === 0) {
                 continue;
             }
 
@@ -151,7 +153,10 @@ final class QueueDiagnostics
         foreach (\Shop::getShops(false) as $shop) {
             $pendingByShop[] = [
                 'shop' => (string) $shop['name'],
-                'pending' => QueueBootstrap::getPendingCount(ConfigManager::getShopScope((int) $shop['id_shop'])),
+                'pending' => QueueBootstrap::getPendingCount(
+                    ConfigManager::getShopScope((int) $shop['id_shop']),
+                    CancelOrderHandler::OPERATION_TYPE
+                ),
             ];
         }
 

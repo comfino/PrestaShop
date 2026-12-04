@@ -4,6 +4,7 @@
 
 ### Added
 - Order cancellations are retried automatically when ComfinoPay is temporarily unreachable.
+- Error reports are kept and sent again when ComfinoPay is temporarily unreachable.
 - The Plugin diagnostics tab shows the connection state, waiting cancellations and whether all module files come from the same version; a back office notice appears when cancellations are on hold.
 - ComfinoPay stays available as a simple payment method when the payment window cannot be loaded.
 - The checkout payment label can show up to two financing offer names.
@@ -15,6 +16,7 @@
 ### Changed
 - API key fields are masked: a saved key is never shown, and leaving a field empty keeps it.
 - The ComfinoPay payment option is hidden for a few minutes while ComfinoPay does not answer.
+- Financing offer, widget type and creditor lists are cached more carefully: a failed request is not repeated for a few minutes, the last good list is used while ComfinoPay does not answer, and shops no longer refresh the lists all at the same time.
 - The checkout page no longer waits for the payment window, and the window is more stable in one-page checkouts.
 - The financing offer of an order is checked against the order amount, and every change is noted on the order.
 - Before an order is marked as paid, its amount is verified; a mismatch leaves the order unchanged and adds a private note.
@@ -32,6 +34,8 @@
 - Prices in the price widget on PrestaShop 9.
 - Status updates from ComfinoPay are no longer lost on some server setups.
 - Uninstalling the module works even when its files are incomplete.
+- The ComfinoPay logo is no longer shown twice at checkout after the payment window becomes available again.
+- Order status names are updated to ComfinoPay also on shops that skipped an earlier upgrade step.
 
 ## [4.4.1](https://github.com/comfino/PrestaShop/tree/4.4.1) (2026-11-13)
 

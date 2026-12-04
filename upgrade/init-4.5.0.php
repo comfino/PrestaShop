@@ -23,6 +23,7 @@ use Comfino\Configuration\PaymentTextRebrand;
 use Comfino\Main;
 use Comfino\Order\AmountCheck;
 use Comfino\Order\OrderRecord;
+use Comfino\Order\ShopStatusManager;
 use Comfino\PluginShared\CacheManager;
 use Comfino\Queue\QueueBootstrap;
 use Comfino\Update\InstallManifest;
@@ -51,6 +52,15 @@ function upgrade_module_4_5_0(Comfino $module)
         ) {
             Configuration::updateValue('COMFINO_PAYMENT_TEXT', PaymentTextRebrand::NEW_TEXT, false, $groupId, $shopId);
         }
+    }
+
+    /* Rename the custom order statuses in place: "(Comfino)" -> "(ComfinoPay)". Repeated from 4.4.0 for shops whose
+       4.4.0 upgrade script never ran (files copied over the module); a status that already has the new name is
+       rewritten with the same values. */
+    $statusStats = ShopStatusManager::updateCustomOrderStatuses($module);
+
+    if ($statusStats['statuses_update_failed'] > 0) {
+        Main::updateUpgradeLog(sprintf('Order statuses not renamed: %d.', $statusStats['statuses_update_failed']));
     }
 
     // Outbound request queue: table and install-wide settings (stored in the global row, like every queue option).

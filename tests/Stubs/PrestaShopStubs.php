@@ -450,6 +450,11 @@ if (!class_exists('Tools', false)) {
         {
             return mb_strtoupper((string) $string, 'UTF-8');
         }
+
+        public static function getShopDomain($http = false, $entities = false)
+        {
+            return 'shop.test';
+        }
     }
 }
 

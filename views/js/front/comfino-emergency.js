@@ -14,15 +14,9 @@
  * the CDN cannot be reached by the shopper's browser (expired certificate, DNS, outage), this local script keeps
  * ComfinoPay selectable as a plain payment method: the tile is shown without the payment window, a short note says that
  * the offer is chosen on the ComfinoPay pages, and the order is sent with a flag that makes the shop use the default
- * financing offer. It also tells the shop, once per browser session, that the CDN failed, so ComfinoPay can be notified.
+ * financing offer.
  *
  * It never throws into the page: every handler is wrapped, so a failure here cannot stop other payment methods.
- *
- * Settings come from <script type="application/json" id="comfino-emergency-config">:
- *   statusUrl      - shop endpoint receiving the failed/recovered reports
- *   sdkUnavailable - the shop already knows the CDN is failing: start in emergency mode, send no failure report
- *   logoUrl        - local copy of the ComfinoPay logo (checkout only)
- *   checkout       - true on the checkout page, false on the product page
  */
 (function () {
     'use strict';
@@ -202,6 +196,12 @@
             const image = images[n];
 
             if (toLocal) {
+                /* Marks the image as the placeholder logo: with the local src it no longer matches the SDK's other
+                   placeholder selectors, so an SDK that loads late would add a second logo instead of adopting it. */
+                if (!image.hasAttribute('data-comfino-logo')) {
+                    image.setAttribute('data-comfino-logo', '');
+                }
+
                 if (image.getAttribute('src') !== logoUrl) {
                     image.setAttribute('data-comfino-original-src', image.getAttribute('src') || '');
                     image.setAttribute('src', logoUrl);

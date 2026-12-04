@@ -66,7 +66,8 @@ final class ErrorLogger
                 \Tools::getShopDomain(),
                 'PrestaShop',
                 'modules/' . COMFINO_MODULE_NAME,
-                ConfigManager::getEnvironmentInfo()
+                ConfigManager::getEnvironmentInfo(),
+                self::getReportQueue()
             );
         }
 
@@ -152,5 +153,19 @@ final class ErrorLogger
     public static function clearLogs(): void
     {
         self::getLoggerInstance()->clearLogs();
+    }
+
+    /**
+     * With the request queue on, reports are stored in the queue and sent by its drains (at the end of the request that
+     * stored them, by the cron job, after a status update), so a report survives a ComfinoPay outage. Without it, or
+     * when the queue cannot be built, each report is sent once, right away.
+     */
+    private static function getReportQueue(): ?Common\Backend\Queue\OutboundRequestQueue
+    {
+        try {
+            return ConfigManager::isRetryQueueEnabled() ? Queue\QueueBootstrap::getErrorReportQueue() : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 }

@@ -58,6 +58,15 @@ final class SettingsManager
      */
     private const FALLBACK_CACHE_TTL = 3600;
 
+    /**
+     * Upper bound, in seconds, of the random extra lifetime added to FALLBACK_CACHE_TTL. Shops upgraded or cleared
+     * together (cache invalidation webhook, plugin release) would otherwise refetch all lists in the same minute.
+     */
+    private const FALLBACK_CACHE_TTL_JITTER = 900;
+
+    /** How long, in seconds, a failed API call is remembered so that the next requests do not repeat it. */
+    private const NEGATIVE_CACHE_TTL = 300;
+
     /** @var ProductTypeFilterManager */
     private static $filterManager;
 
@@ -125,46 +134,31 @@ final class SettingsManager
     public static function getProductTypes(string $listType, bool $returnErrors = false): array
     {
         $language = \Context::getContext()->language->iso_code;
-        $cacheKey = "product_types.$listType.$language";
         $listTypeEnum = new ProductTypesListTypeEnum($listType);
 
-        if (($productTypes = CacheManager::get($cacheKey)) !== null) {
-            return is_array($productTypes) ? $productTypes : [];
-        }
+        return self::getCachedApiList(
+            "product_types.$listType.$language",
+            'admin_product_types',
+            static function () use ($listTypeEnum, $listType, $language): array {
+                $productTypes = ApiClient::getInstance()->getProductTypes($listTypeEnum);
 
-        if (empty(ApiClient::getInstance()->getApiKey())) {
-            return $returnErrors ? ['error' => 'API key is required.'] : [];
-        }
+                ApiHealth::recordSuccess();
 
-        try {
-            $productTypes = ApiClient::getInstance()->getProductTypes($listTypeEnum);
-            $productTypesList = $productTypes->productTypesWithNames;
+                $cacheTtl = self::resolveCacheTtl((int) $productTypes->getHeader('Comfino-Cache-TTL', '0'));
 
-            ApiHealth::recordSuccess();
-            $cacheTtl = self::resolveCacheTtl((int) $productTypes->getHeader('Comfino-Cache-TTL', '0'));
+                // Public names share the lifetime and tag of the main list; they are read by getProductTypePublicNames().
+                CacheManager::set(
+                    "product_types_public.$listType.$language",
+                    is_array($productTypes->productTypesWithPublicNames) ? $productTypes->productTypesWithPublicNames : [],
+                    $cacheTtl,
+                    ['admin_product_types']
+                );
 
-            CacheManager::set($cacheKey, $productTypesList, $cacheTtl, ['admin_product_types']);
-            CacheManager::set(
-                "product_types_public.$listType.$language",
-                is_array($productTypes->productTypesWithPublicNames) ? $productTypes->productTypesWithPublicNames : [],
-                $cacheTtl,
-                ['admin_product_types']
-            );
-
-            return $productTypesList;
-        } catch (FilesystemException $e) {
-            ErrorLogger::getLoggerInstance()->logError('Product types cache error', $e->getMessage());
-
-            return $productTypesList ?? [];
-        } catch (\Throwable $e) {
-            ApiClient::processApiError('Settings error on page "' . Main::getRequestUri() . '" (ComfinoPay API)', $e, OperationContext::Configuration);
-
-            if ($returnErrors) {
-                return ['error' => $e->getMessage()];
-            }
-        }
-
-        return [];
+                return [$productTypes->productTypesWithNames, $cacheTtl];
+            },
+            $returnErrors,
+            'Product types cache error'
+        );
     }
 
     /**
@@ -175,33 +169,20 @@ final class SettingsManager
      */
     public static function getCreditors(): array
     {
-        $cacheKey = 'creditors';
+        return self::getCachedApiList(
+            'creditors',
+            'admin_product_types',
+            static function (): array {
+                $response = ApiClient::getInstance()->getCreditors();
 
-        if (($creditors = CacheManager::get($cacheKey)) !== null) {
-            return is_array($creditors) ? $creditors : [];
-        }
-
-        if (empty(ApiClient::getInstance()->getApiKey())) {
-            return [];
-        }
-
-        try {
-            $response = ApiClient::getInstance()->getCreditors();
-            $creditorsList = $response->creditors;
-            $cacheTtl = self::resolveCacheTtl((int) $response->getHeader('Comfino-Cache-TTL', '0'));
-
-            CacheManager::set($cacheKey, $creditorsList, $cacheTtl, ['admin_product_types']);
-
-            return $creditorsList;
-        } catch (FilesystemException $e) {
-            ErrorLogger::getLoggerInstance()->logError('Creditors cache error', $e->getMessage());
-
-            return $creditorsList ?? [];
-        } catch (\Throwable $e) {
-            ApiClient::processApiError('Settings error on page "' . Main::getRequestUri() . '" (ComfinoPay API)', $e, OperationContext::Configuration);
-        }
-
-        return [];
+                return [
+                    $response->creditors,
+                    self::resolveCacheTtl((int) $response->getHeader('Comfino-Cache-TTL', '0')),
+                ];
+            },
+            false,
+            'Creditors cache error'
+        );
     }
 
     /**
@@ -240,38 +221,20 @@ final class SettingsManager
      */
     public static function getWidgetTypes(bool $returnErrors = false): array
     {
-        $language = \Context::getContext()->language->iso_code;
-        $cacheKey = "widget_types.$language";
+        return self::getCachedApiList(
+            'widget_types.' . \Context::getContext()->language->iso_code,
+            'admin_widget_types',
+            static function (): array {
+                $widgetTypes = ApiClient::getInstance()->getWidgetTypes();
 
-        if (($widgetTypes = CacheManager::get($cacheKey)) !== null) {
-            return is_array($widgetTypes) ? $widgetTypes : [];
-        }
-
-        if (empty(ApiClient::getInstance()->getApiKey())) {
-            return $returnErrors ? ['error' => 'API key is required.'] : [];
-        }
-
-        try {
-            $widgetTypes = ApiClient::getInstance()->getWidgetTypes();
-            $widgetTypesList = $widgetTypes->widgetTypesWithNames;
-            $cacheTtl = self::resolveCacheTtl((int) $widgetTypes->getHeader('Comfino-Cache-TTL', '0'));
-
-            CacheManager::set($cacheKey, $widgetTypesList, $cacheTtl, ['admin_widget_types']);
-
-            return $widgetTypesList;
-        } catch (FilesystemException $e) {
-            ErrorLogger::getLoggerInstance()->logError('Widget types cache error', $e->getMessage());
-
-            return $widgetTypesList ?? [];
-        } catch (\Throwable $e) {
-            ApiClient::processApiError('Settings error on page "' . Main::getRequestUri() . '" (ComfinoPay API)', $e, OperationContext::Configuration);
-
-            if ($returnErrors) {
-                return ['error' => $e->getMessage()];
-            }
-        }
-
-        return [];
+                return [
+                    $widgetTypes->widgetTypesWithNames,
+                    self::resolveCacheTtl((int) $widgetTypes->getHeader('Comfino-Cache-TTL', '0')),
+                ];
+            },
+            $returnErrors,
+            'Widget types cache error'
+        );
     }
 
     public static function isProductTypeAllowed(string $listType, LoanTypeEnum $productType, Cart $cart): bool
@@ -535,10 +498,79 @@ final class SettingsManager
     }
 
     /**
-     * The cache lifetime to use: the cache lifetime sent by the API when positive, else {@see self::FALLBACK_CACHE_TTL}.
+     * The cache lifetime to use: the cache lifetime sent by the API when positive, else {@see self::FALLBACK_CACHE_TTL}
+     * plus a random jitter of up to {@see self::FALLBACK_CACHE_TTL_JITTER} seconds.
      */
     private static function resolveCacheTtl(int $headerTtl): int
     {
-        return $headerTtl > 0 ? $headerTtl : self::FALLBACK_CACHE_TTL;
+        if ($headerTtl > 0) {
+            return $headerTtl;
+        }
+
+        try {
+            return self::FALLBACK_CACHE_TTL + random_int(0, self::FALLBACK_CACHE_TTL_JITTER);
+        } catch (\Throwable $e) {
+            return self::FALLBACK_CACHE_TTL;
+        }
+    }
+
+    /**
+     * Reads an API-backed list through the cache. A failed API call is not repeated for NEGATIVE_CACHE_TTL seconds, and
+     * the last good list (kept without expiry under "<key>.stale", untagged so that cache invalidation does not remove
+     * it) is returned while the API fails, so an API outage does not empty the checkout or the widget.
+     *
+     * @param callable $fetchList Returns [list, cache TTL in seconds]
+     */
+    private static function getCachedApiList(
+        string $cacheKey,
+        string $cacheTag,
+        callable $fetchList,
+        bool $returnErrors,
+        string $cacheErrorPrefix
+    ): array {
+        if (($list = CacheManager::get($cacheKey)) !== null) {
+            return is_array($list) ? $list : [];
+        }
+
+        if (empty(ApiClient::getInstance()->getApiKey())) {
+            return $returnErrors ? ['error' => 'API key is required.'] : [];
+        }
+
+        $staleList = CacheManager::get("$cacheKey.stale");
+
+        if (($failureMessage = CacheManager::get("$cacheKey.failed")) !== null) {
+            if (is_array($staleList)) {
+                return $staleList;
+            }
+
+            return $returnErrors ? ['error' => (string) $failureMessage] : [];
+        }
+
+        try {
+            [$list, $cacheTtl] = $fetchList();
+
+            CacheManager::set($cacheKey, $list, $cacheTtl, [$cacheTag]);
+            CacheManager::set("$cacheKey.stale", $list);
+
+            return $list;
+        } catch (FilesystemException $e) {
+            ErrorLogger::getLoggerInstance()->logError($cacheErrorPrefix, $e->getMessage());
+
+            return $list ?? [];
+        } catch (\Throwable $e) {
+            CacheManager::set("$cacheKey.failed", $e->getMessage(), self::NEGATIVE_CACHE_TTL);
+
+            ApiClient::processApiError('Settings error on page "' . Main::getRequestUri() . '" (ComfinoPay API)', $e, OperationContext::Configuration);
+
+            if (is_array($staleList)) {
+                return $staleList;
+            }
+
+            if ($returnErrors) {
+                return ['error' => $e->getMessage()];
+            }
+        }
+
+        return [];
     }
 }

@@ -26,12 +26,14 @@
 
 namespace Comfino\Queue;
 
+use Comfino\Api\ApiClient;
 use Comfino\Api\ApiHealth;
 use Comfino\Common\Backend\Factory\OutboundRequestQueueFactory;
 use Comfino\Common\Backend\Queue\OutboundRequestQueue;
 use Comfino\Common\Backend\Queue\OutboundRequestQueueProcessor;
 use Comfino\Common\Backend\Queue\QueueDrainResult;
 use Comfino\Common\Backend\Queue\QueueSchema;
+use Comfino\Common\Backend\Queue\ReportErrorHandler;
 use Comfino\Common\Backend\Queue\SqlRetryQueueStorage;
 use Comfino\Configuration\ConfigManager;
 use Comfino\DebugLogger;
@@ -54,8 +56,15 @@ final class QueueBootstrap
 
     /** @var SqlRetryQueueStorage|null */
     private static $storage;
+    /** Items sent by the drain at the end of a request that stored an error report. */
+    public const SHUTDOWN_DRAIN_BATCH_SIZE = 5;
+
     /** @var OutboundRequestQueue|null */
     private static $outboundQueue;
+    /** @var OutboundRequestQueue|null */
+    private static $errorReportQueue;
+    /** @var bool */
+    private static $drainScheduled = false;
     /** @var OutboundRequestQueueProcessor|null */
     private static $queueProcessor;
 
@@ -66,7 +75,10 @@ final class QueueBootstrap
 
             self::$outboundQueue = (new OutboundRequestQueueFactory())->create(
                 self::getStorage(),
-                [CancelOrderHandler::OPERATION_TYPE => new CancelOrderHandler()],
+                [
+                    CancelOrderHandler::OPERATION_TYPE => new CancelOrderHandler(),
+                    ReportErrorHandler::OPERATION_TYPE => self::createReportErrorHandler(),
+                ],
                 new QueueLogger(),
                 new DeadLetterReporter(),
                 null,
@@ -81,6 +93,81 @@ final class QueueBootstrap
         }
 
         return self::$outboundQueue;
+    }
+
+    /**
+     * Queue the error reporter stores its reports in. Only stores: the reports are sent by the drains of the main queue,
+     * which has the same handler. Its storage never throws, so a broken queue table cannot break error reporting.
+     */
+    public static function getErrorReportQueue(): OutboundRequestQueue
+    {
+        if (self::$errorReportQueue === null) {
+            $options = ConfigManager::getRetryQueueOptions();
+
+            self::$errorReportQueue = (new OutboundRequestQueueFactory())->create(
+                new ErrorReportQueueStorage(self::getStorage()),
+                [ReportErrorHandler::OPERATION_TYPE => self::createReportErrorHandler()],
+                new QueueLogger(),
+                null,
+                null,
+                null,
+                $options['max_attempts'],
+                null,
+                $options['base_delay'],
+                $options['max_delay']
+            );
+        }
+
+        return self::$errorReportQueue;
+    }
+
+    /**
+     * Sends the queued requests at the end of the current request, once. Called when the request stored an error
+     * report, so reports reach ComfinoPay right away while it answers and wait in the queue while it does not.
+     */
+    public static function scheduleDrainAtShutdown(): void
+    {
+        if (self::$drainScheduled) {
+            return;
+        }
+
+        self::$drainScheduled = true;
+
+        register_shutdown_function([self::class, 'drainAtShutdown']);
+    }
+
+    /**
+     * Shutdown function of scheduleDrainAtShutdown(). PHP-FPM and LiteSpeed end the response first, so the shopper does
+     * not wait; elsewhere the drain adds one short request per waiting item, and the cooldown after a failed drain
+     * keeps later requests from trying again while ComfinoPay does not answer. Never throws and prints nothing.
+     */
+    public static function drainAtShutdown(): void
+    {
+        try {
+            if (PHP_SAPI !== 'cli') {
+                if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
+                    session_write_close();
+                }
+
+                if (function_exists('fastcgi_finish_request')) {
+                    @fastcgi_finish_request();
+                } elseif (function_exists('litespeed_finish_request')) {
+                    @litespeed_finish_request();
+                }
+            }
+
+            ignore_user_abort(true);
+
+            ob_start();
+
+            try {
+                self::drainQuietly(self::SHUTDOWN_DRAIN_BATCH_SIZE);
+            } finally {
+                ob_end_clean();
+            }
+        } catch (\Throwable $e) {
+            // The cron job, the status webhook and processqueue send the queue later.
+        }
     }
 
     public static function getStorage(): SqlRetryQueueStorage
@@ -109,11 +196,13 @@ final class QueueBootstrap
      * Sends the queued requests that are due, for one shop (tenant key) or for all, and records the result for the
      * diagnostics tab. Rows past the retention window are deleted first.
      */
-    public static function drain(?string $tenantKey = null): QueueDrainResult
+    public static function drain(?string $tenantKey = null, ?int $batchSize = null): QueueDrainResult
     {
         self::purgeExpired();
 
-        $processor = $tenantKey === null ? self::getQueueProcessor() : self::createProcessor($tenantKey);
+        $processor = $tenantKey === null && $batchSize === null
+            ? self::getQueueProcessor()
+            : self::createProcessor($tenantKey, $batchSize);
         $result = $processor->process();
 
         ApiHealth::recordDrain($result);
@@ -139,7 +228,7 @@ final class QueueBootstrap
      * Drain run at the end of another request (cron hook, webhook). Never throws: the request that runs it must end the
      * same way with or without the queue.
      */
-    public static function drainQuietly(): void
+    public static function drainQuietly(?int $batchSize = null): void
     {
         if (!ConfigManager::isRetryQueueEnabled()) {
             return;
@@ -147,7 +236,7 @@ final class QueueBootstrap
 
         try {
             if (self::getStorage()->count() > 0) {
-                self::drain();
+                self::drain(null, $batchSize);
             }
         } catch (\Throwable $e) {
             DebugLogger::logEvent(
@@ -192,12 +281,31 @@ final class QueueBootstrap
     }
 
     /**
-     * Number of queued requests, for one shop (tenant key) or all. Null when the table cannot be read.
+     * Number of queued requests, for one shop (tenant key, '' = rows without a shop) or all, of one operation type or
+     * all. Null when the table cannot be read.
      */
-    public static function getPendingCount(?string $tenantKey = null): ?int
+    public static function getPendingCount(?string $tenantKey = null, ?string $operationType = null): ?int
     {
         try {
-            return self::getStorage()->count($tenantKey);
+            if ($operationType === null) {
+                return self::getStorage()->count($tenantKey);
+            }
+
+            $conditions = ["operation_type = '" . pSQL($operationType) . "'"];
+
+            if ($tenantKey !== null) {
+                $conditions[] = $tenantKey === ''
+                    ? "(tenant_key IS NULL OR tenant_key = '')"
+                    : "tenant_key = '" . pSQL($tenantKey) . "'";
+            }
+
+            $rows = \Db::getInstance()->executeS(
+                'SELECT COUNT(*) AS cnt FROM `' . self::getTableName() . '` WHERE ' . implode(' AND ', $conditions),
+                true,
+                false
+            );
+
+            return is_array($rows) ? (int) ($rows[0]['cnt'] ?? 0) : null;
         } catch (\Throwable $e) {
             return null;
         }
@@ -296,6 +404,7 @@ final class QueueBootstrap
     {
         self::$storage = null;
         self::$outboundQueue = null;
+        self::$errorReportQueue = null;
         self::$queueProcessor = null;
     }
 
@@ -369,7 +478,18 @@ final class QueueBootstrap
         return true;
     }
 
-    private static function createProcessor(?string $tenantKey): OutboundRequestQueueProcessor
+    /**
+     * Reports are stored without a shop (the shared error logger passes no scope), so the client of the current shop
+     * sends them, with the short timeouts of queued requests.
+     */
+    private static function createReportErrorHandler(): ReportErrorHandler
+    {
+        return new ReportErrorHandler(static function () {
+            return ApiClient::getMinimalTimeoutInstance();
+        });
+    }
+
+    private static function createProcessor(?string $tenantKey, ?int $batchSize = null): OutboundRequestQueueProcessor
     {
         $options = ConfigManager::getRetryQueueOptions();
 
@@ -384,7 +504,7 @@ final class QueueBootstrap
             self::getOutboundQueue(),
             null,
             null,
-            $options['batch_size'],
+            $batchSize !== null ? min($batchSize, $options['batch_size']) : $options['batch_size'],
             $options['cooldown'],
             $cachePool,
             $tenantKey

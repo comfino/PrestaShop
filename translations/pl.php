@@ -285,6 +285,7 @@ $_MODULE['<{comfino}prestashop>comfino_b2126501911596f97cb853ac4a113f96'] = 'Nie
 $_MODULE['<{comfino}prestashop>queue-status_6cc9e9bc2a89d6ae17a66f451fe30236'] = 'Zegar sklepu w porównaniu z ComfinoPay';
 $_MODULE['<{comfino}prestashop>queue-status_56cbda044f17bf6aff3f7299de00fb5e'] = 'zmierzono:';
 $_MODULE['<{comfino}prestashop>queue-status_806ee119a676a4b58f4298bef4b6d4aa'] = 'Zegar serwera sklepu jest ustawiony nieprawidłowo. Okno płatności ComfinoPay może się nie wczytywać, dopóki czas serwera nie zostanie poprawiony.';
+$_MODULE['<{comfino}prestashop>queue-status_e77ebcd59ce93e0ebcee7b1b39104901'] = 'Raporty błędów oczekujące na wysłanie';
 $_MODULE['<{comfino}prestashop>comfino_1ef5b0363cc70f615b7586b3533f2ce3'] = 'Nie udało się odinstalować modułu. Szczegóły znajdują się w Parametry zaawansowane > Logi.';
 $_MODULE['<{comfino}prestashop>comfino_5b55d8c2120a539f1a2ebe2146b7aea9'] = 'ComfinoPay: zamówienie nie zostało oznaczone jako opłacone, ponieważ kwoty się różnią. Kwota wysłana do ComfinoPay: %s. Kwota zamówienia obecnie: %s. Kwota zgłoszona przez ComfinoPay: %s. Sprawdź zamówienie przed jego wysyłką.';
 $_MODULE['<{comfino}prestashop>comfino_06d234c12ec609d8f79293105a574972'] = 'nie zapisano';

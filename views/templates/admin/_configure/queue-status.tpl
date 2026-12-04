@@ -80,6 +80,10 @@
                 <td>{l s="Order cancellations waiting to be sent" mod="comfino"}</td>
                 <td>{if $queue_diagnostics.pending_total === null}{l s="unknown (the queue table cannot be read; use Module reset)" mod="comfino"}{else}{$queue_diagnostics.pending_total|intval}{/if}</td>
             </tr>
+            <tr>
+                <td>{l s="Error reports waiting to be sent" mod="comfino"}</td>
+                <td>{if $queue_diagnostics.pending_reports === null}&ndash;{else}{$queue_diagnostics.pending_reports|intval}{/if}</td>
+            </tr>
             {foreach from=$queue_diagnostics.pending_by_shop item=shop_pending}
                 <tr>
                     <td style="padding-left: 25px;">{$shop_pending.shop|escape:'htmlall':'UTF-8'}</td>

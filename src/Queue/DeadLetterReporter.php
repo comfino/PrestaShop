@@ -38,7 +38,8 @@ if (!defined('_PS_VERSION_')) {
 
 /**
  * Records a queued request the queue gave up on: rejected as invalid by the API, or still failing after the last
- * attempt. Sends it to ComfinoPay error reporting, as the direct cancellation did before the queue.
+ * attempt. A given-up order cancellation goes to ComfinoPay error reporting, as the direct cancellation did before the
+ * queue; a given-up error report stays in the debug log.
  */
 final class DeadLetterReporter implements DeadLetterReporterInterface
 {
@@ -58,6 +59,12 @@ final class DeadLetterReporter implements DeadLetterReporterInterface
                 ]
             );
 
+            if ($request->operationType !== CancelOrderHandler::OPERATION_TYPE) {
+                /* A given-up error report is not reported again: the report would go to the same queue and could be
+                   given up the same way. */
+                return;
+            }
+
             ErrorLogger::init();
 
             /* Reported without counting toward the payment-option circuit: a request given up after its last attempt
@@ -65,9 +72,7 @@ final class DeadLetterReporter implements DeadLetterReporterInterface
             ApiClient::reportApiError(
                 'Order cancellation given up (ComfinoPay API)',
                 $error,
-                $request->operationType === CancelOrderHandler::OPERATION_TYPE
-                    ? OperationContext::OrderCancellation
-                    : OperationContext::ApiCommunication
+                OperationContext::OrderCancellation
             );
         } catch (\Throwable $e) {
             // Reporting is best effort.
