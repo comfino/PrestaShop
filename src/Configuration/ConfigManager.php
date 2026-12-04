@@ -564,7 +564,7 @@ final class ConfigManager
 
     /**
      * Text of the ComfinoPay payment option rendered by PrestaShop: the merchant's text, or the public names of the
-     * selected financial product types joined with ", ". Falls back to the text when no type is selected or the names
+     * selected financial product types joined with " · ". Falls back to the text when no type is selected or the names
      * cannot be read.
      *
      * @param array<string, string> $publicNames Public product type names by code
@@ -585,7 +585,7 @@ final class ConfigManager
             }
         }
 
-        return $names !== [] ? implode(', ', $names) : $paymentText;
+        return $names !== [] ? implode(' · ', $names) : $paymentText;
     }
 
     public static function isPaymentTextEnabled(): bool

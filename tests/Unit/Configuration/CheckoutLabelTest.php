@@ -71,7 +71,7 @@ class CheckoutLabelTest extends TestCase
     {
         $this->store(['COMFINO_PAYMENT_TEXT_ENABLED' => '', 'COMFINO_PAYMENT_TEXT' => 'ComfinoPay', 'COMFINO_CHECKOUT_PRODUCT_TYPES' => 'PAY_LATER,INSTALLMENTS_ZERO_PERCENT']);
 
-        $this->assertSame('Raty 0%, Kup teraz, zapłać później', ConfigManager::getPaymentMethodLabelText(self::PUBLIC_NAMES));
+        $this->assertSame('Raty 0% · Kup teraz, zapłać później', ConfigManager::getPaymentMethodLabelText(self::PUBLIC_NAMES));
         $this->assertSame(['INSTALLMENTS_ZERO_PERCENT', 'PAY_LATER'], ConfigManager::getPaymentMethodLabel());
     }
 
