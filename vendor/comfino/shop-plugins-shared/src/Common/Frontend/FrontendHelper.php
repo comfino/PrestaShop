@@ -61,26 +61,6 @@ final class FrontendHelper
         return implode($authKeyParts);
     }
 
-    /**
-     * @throws \InvalidArgumentException
-     */
-    private static function packVersion(string $version): string
-    {
-        $parts = array_map('intval', explode('.', $version));
-
-        if (count($parts) > 16) {
-            throw new \InvalidArgumentException("Version \"$version\" has more than 16 parts.");
-        }
-
-        foreach ($parts as $part) {
-            if ($part < 0 || $part > 255) {
-                throw new \InvalidArgumentException("Version \"$version\" has a part out of the 0-255 range.");
-            }
-        }
-
-        return pack('C*', ...$parts);
-    }
-
     public static function renderAdminLogo(
         string $apiHost,
         string $platformCode,
@@ -170,6 +150,26 @@ final class FrontendHelper
             'isTimeout' => $isTimeout,
             'isDebugMode' => false
         ];
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    private static function packVersion(string $version): string
+    {
+        $parts = array_map('intval', explode('.', $version));
+
+        if (count($parts) > 16) {
+            throw new \InvalidArgumentException("Version \"$version\" has more than 16 parts.");
+        }
+
+        foreach ($parts as $part) {
+            if ($part < 0 || $part > 255) {
+                throw new \InvalidArgumentException("Version \"$version\" has a part out of the 0-255 range.");
+            }
+        }
+
+        return pack('C*', ...$parts);
     }
 
     private static function renderLogoImg(string $apiHost, string $apiEndpoint, string $auth, string $style, string $alt): string

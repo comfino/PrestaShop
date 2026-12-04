@@ -84,28 +84,7 @@ final class OrderManager
 
         $cartItems = array_map(
             static function (array $product) use ($loadProductCategories): CartItemInterface {
-                $productEntity = new \Product($product['id_product']);
-
-                $quantity = (int) $product['cart_quantity'];
-                $taxRulesGroupId = \Product::getIdTaxRulesGroupByIdProduct($product['id_product']);
-                $grossPrice = (int) round(round(\Product::getPriceStatic($product['id_product']), 2) * 100);
-                $netPrice = (int) round(round(\Product::getPriceStatic($product['id_product'], false), 2) * 100);
-
-                return new CartItem(
-                    new Product(
-                        (string) ($product['name'] ?? ''),
-                        $grossPrice,
-                        (string) $product['id_product'],
-                        $loadProductCategories ? implode('→', self::getProductCategoryNames($productEntity)) : null,
-                        $product['ean13'] ?? null,
-                        self::getProductImageUrl($product),
-                        self::getProductCategoryIds($productEntity),
-                        $taxRulesGroupId !== 0 ? $netPrice : $grossPrice,
-                        $taxRulesGroupId !== 0 ? (int) $productEntity->getTaxesRate() : null,
-                        $taxRulesGroupId !== 0 ? $grossPrice - $netPrice : 0
-                    ),
-                    $quantity
-                );
+                return self::buildCartItem($product, $loadProductCategories);
             },
             $cart->getProducts()
         );
@@ -196,9 +175,19 @@ final class OrderManager
      */
     public static function getShopCartFromOrder(\Order $order, int $priceModifier, bool $loadProductCategories = false): Cart
     {
-        $totalValue = (int) round(round($order->getTotalProductsWithTaxes(), 2) * 100);
+        /* What the shopper pays: products, shipping and wrapping after vouchers, the same definition as the cart total
+           of getShopCart(). The products-only sum left the paid shipping to the library's correction item. */
+        $totalValue = (int) round(round((float) $order->total_paid_tax_incl, 2) * 100);
+
+        if ($totalValue <= 0) {
+            $totalValue = (int) round(round(
+                $order->getTotalProductsWithTaxes() + (float) $order->total_shipping_tax_incl,
+                2
+            ) * 100);
+        }
+
         $totalNetValue = (int) round(round($order->getTotalProductsWithoutTaxes(), 2) * 100);
-        $totalTaxValue = $totalValue - $totalNetValue;
+        $totalTaxValue = (int) round(round($order->getTotalProductsWithTaxes(), 2) * 100) - $totalNetValue;
 
         if ($priceModifier > 0 && $priceModifier < $totalValue) {
             // Add price modifier (e.g. custom commission).
@@ -207,28 +196,7 @@ final class OrderManager
 
         $cartItems = array_map(
             static function (array $product) use ($loadProductCategories): CartItemInterface {
-                $productEntity = new \Product($product['id_product']);
-
-                $quantity = (int) $product['cart_quantity'];
-                $taxRulesGroupId = \Product::getIdTaxRulesGroupByIdProduct($product['id_product']);
-                $grossPrice = (int) round(round(\Product::getPriceStatic($product['id_product']), 2) * 100);
-                $netPrice = (int) round(round(\Product::getPriceStatic($product['id_product'], false), 2) * 100);
-
-                return new CartItem(
-                    new Product(
-                        (string) ($product['name'] ?? ''),
-                        $grossPrice,
-                        (string) $product['id_product'],
-                        $loadProductCategories ? implode('→', self::getProductCategoryNames($productEntity)) : null,
-                        $product['ean13'] ?? null,
-                        self::getProductImageUrl($product),
-                        self::getProductCategoryIds($productEntity),
-                        $taxRulesGroupId !== 0 ? $netPrice : $grossPrice,
-                        $taxRulesGroupId !== 0 ? (int) $productEntity->getTaxesRate() : null,
-                        $taxRulesGroupId !== 0 ? $grossPrice - $netPrice : 0
-                    ),
-                    $quantity
-                );
+                return self::buildCartItem($product, $loadProductCategories);
             },
             $order->getCartProducts()
         );
@@ -267,6 +235,41 @@ final class OrderManager
             $deliveryTaxValue,
             $cartItems
         );
+    }
+
+    /**
+     * Prices of one cart or order line per unit, in grosze: gross, net and tax.
+     *
+     * The line values already carry the product combination, the quantity discounts and the specific prices that
+     * PrestaShop applied to the line: `total_wt` / `total` on cart rows, `total_price_tax_incl` /
+     * `total_price_tax_excl` on order rows. Cart rules (vouchers) are on neither: they stay in the cart total.
+     *
+     * @param array $row Cart product row (Cart::getProducts()) or order product row (Order::getCartProducts())
+     *
+     * @return int[]|null [gross, net, tax] per unit, null when the row carries no usable line total
+     */
+    public static function getLinePrices(array $row): ?array
+    {
+        if (isset($row['total_price_tax_incl'], $row['total_price_tax_excl'], $row['product_quantity'])) {
+            $quantity = (int) $row['product_quantity'];
+            $lineGross = $row['total_price_tax_incl'];
+            $lineNet = $row['total_price_tax_excl'];
+        } elseif (isset($row['total_wt'], $row['total'], $row['cart_quantity'])) {
+            $quantity = (int) $row['cart_quantity'];
+            $lineGross = $row['total_wt'];
+            $lineNet = $row['total'];
+        } else {
+            return null;
+        }
+
+        if ($quantity <= 0 || !is_numeric($lineGross) || !is_numeric($lineNet)) {
+            return null;
+        }
+
+        $gross = (int) round(round((float) $lineGross, 2) * 100 / $quantity);
+        $net = (int) round(round((float) $lineNet, 2) * 100 / $quantity);
+
+        return [$gross, $net, $gross - $net];
     }
 
     /**
@@ -475,6 +478,47 @@ final class OrderManager
         }
 
         return false;
+    }
+
+    /**
+     * Builds one ComfinoPay cart item from a cart or order product row.
+     *
+     * @param array $product Cart product row or order product row
+     * @param bool $loadProductCategories Whether to load product category names into the item
+     */
+    private static function buildCartItem(array $product, bool $loadProductCategories): CartItemInterface
+    {
+        $productEntity = new \Product($product['id_product']);
+
+        $quantity = (int) ($product['cart_quantity'] ?? $product['product_quantity'] ?? 0);
+        $taxRulesGroupId = \Product::getIdTaxRulesGroupByIdProduct($product['id_product']);
+        $linePrices = self::getLinePrices($product);
+
+        if ($linePrices !== null) {
+            [$grossPrice, $netPrice] = $linePrices;
+        } else {
+            // No usable line total: the current price of the ordered combination.
+            $combinationId = isset($product['id_product_attribute']) ? (int) $product['id_product_attribute'] : null;
+
+            $grossPrice = (int) round(round(\Product::getPriceStatic($product['id_product'], true, $combinationId), 2) * 100);
+            $netPrice = (int) round(round(\Product::getPriceStatic($product['id_product'], false, $combinationId), 2) * 100);
+        }
+
+        return new CartItem(
+            new Product(
+                (string) ($product['name'] ?? ''),
+                $grossPrice,
+                (string) $product['id_product'],
+                $loadProductCategories ? implode('→', self::getProductCategoryNames($productEntity)) : null,
+                $product['ean13'] ?? null,
+                self::getProductImageUrl($product),
+                self::getProductCategoryIds($productEntity),
+                $taxRulesGroupId !== 0 ? $netPrice : $grossPrice,
+                $taxRulesGroupId !== 0 ? (int) $productEntity->getTaxesRate() : null,
+                $taxRulesGroupId !== 0 ? $grossPrice - $netPrice : 0
+            ),
+            $quantity
+        );
     }
 
     /**

@@ -36,22 +36,6 @@ use PHPUnit\Framework\TestCase;
  */
 class DevEnvHttpAccessTest extends TestCase
 {
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-    }
-
-    protected function tearDown()
-    {
-        putenv('COMFINO_DEV_ENV');
-        putenv('COMFINO_DEV_API_HOST');
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testHttpAllowedInDevMode()
     {
         $this->configure('TRUE', true, 'http://comfino-api.local');
@@ -81,6 +65,23 @@ class DevEnvHttpAccessTest extends TestCase
         $this->configure('TRUE', true, 'https://comfino-api.local');
 
         $this->assertSame([], $this->options());
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+    }
+
+    protected function tearDown()
+    {
+        putenv('COMFINO_DEV_ENV');
+        putenv('COMFINO_DEV_API_HOST');
+
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     /**

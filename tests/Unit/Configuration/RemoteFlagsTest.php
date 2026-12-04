@@ -49,29 +49,6 @@ class RemoteFlagsTest extends TestCase
     /** @var string[] */
     public static $apiHeaders = [];
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-        CacheManager::init('');
-        self::$apiCalls = 0;
-        self::$apiResponse = [];
-        self::$apiHeaders = [];
-
-        \Configuration::updateValue('COMFINO_API_KEY', 'TEST_API_KEY_0123456789');
-        $this->setApiClient(new StubUserSettingsClient());
-    }
-
-    protected function tearDown()
-    {
-        $this->setApiClient((new ApiClientFactory())->createClient('TEST_API_KEY', 'test'));
-        CacheManager::init('');
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testCacheMissFetchesSanitizesAndCaches()
     {
         self::$apiResponse = ['PROMO' => self::PROMO, 'bad-name' => ['a' => 1]];
@@ -155,7 +132,11 @@ class RemoteFlagsTest extends TestCase
     public function testRemoteFlagsIsAccessibleAndAllowlistKept()
     {
         $this->assertContains('COMFINO_REMOTE_FLAGS', ConfigManager::ACCESSIBLE_CONFIG_OPTIONS);
-        $this->assertCount(38, ConfigManager::ACCESSIBLE_CONFIG_OPTIONS, '37 options of 4.3.1 plus COMFINO_REMOTE_FLAGS.');
+        $this->assertCount(
+            43,
+            ConfigManager::ACCESSIBLE_CONFIG_OPTIONS,
+            '37 options of 4.3.1, COMFINO_REMOTE_FLAGS (4.4.0) and the five checkout label and widget display options (4.5.0).'
+        );
     }
 
     public function testEmptyNameListIsSeededFromBodyWithoutPromo()
@@ -214,6 +195,29 @@ class RemoteFlagsTest extends TestCase
             ['flagAttributes' => ['X' => ['text' => '</script><b>"\'&']], 'flags' => null],
             json_decode($json, true)
         );
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+        CacheManager::init('');
+        self::$apiCalls = 0;
+        self::$apiResponse = [];
+        self::$apiHeaders = [];
+
+        \Configuration::updateValue('COMFINO_API_KEY', 'TEST_API_KEY_0123456789');
+        $this->setApiClient(new StubUserSettingsClient());
+    }
+
+    protected function tearDown()
+    {
+        $this->setApiClient((new ApiClientFactory())->createClient('TEST_API_KEY', 'test'));
+        CacheManager::init('');
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     /**

@@ -58,77 +58,42 @@ final class ApiClient
 
     /** @var \Comfino\Common\Api\Client */
     private static $apiClient;
+    /** @var \Comfino\Common\Api\Client Short-timeout, single-attempt client for queued requests. */
+    private static $minimalTimeoutClient;
 
     public static function getInstance(?bool $sandboxMode = null, ?string $apiKey = null): \Comfino\Common\Api\Client
     {
-        if ($sandboxMode === null) {
-            $sandboxMode = ConfigManager::isSandboxMode();
-        }
-
-        if ($apiKey === null) {
-            if ($sandboxMode) {
-                $apiKey = ConfigManager::getConfigurationValue('COMFINO_SANDBOX_API_KEY');
-            } else {
-                $apiKey = ConfigManager::getConfigurationValue('COMFINO_API_KEY');
-            }
-        }
+        [$sandboxMode, $apiKey] = self::resolveCredentials($sandboxMode, $apiKey);
 
         if (self::$apiClient === null) {
-            [$connectTimeout, $transferTimeout, $connectAttempts] = ConfigManager::getTransportOptions();
-
-            self::$apiClient = (new ApiClientFactory())->createClient(
-                $apiKey,
-                sprintf(
-                    'PS Comfino [%s], PS [%s], SF [%s], PHP [%s], %s',
-                    ...array_merge(
-                        array_values(ConfigManager::getEnvironmentInfo([
-                            'plugin_version',
-                            'shop_version',
-                            'symfony_version',
-                            'php_version',
-                        ])),
-                        [\Tools::getShopDomain()]
-                    )
-                ),
-                ConfigManager::getApiHost(),
-                \Context::getContext()->language->iso_code,
-                $connectTimeout,
-                $transferTimeout,
-                $connectAttempts,
-                self::getDevEnvCurlOptions()
-            );
-
-            self::$apiClient->addCustomHeader('Comfino-Build-Timestamp', (string) COMFINO_BUILD_TS);
-            self::$apiClient->setClientHostName(\Tools::getShopDomain());
+            self::$apiClient = self::createClient($apiKey, ConfigManager::getTransportOptions());
         } else {
-            self::$apiClient->setCustomApiHost(ConfigManager::getApiHost());
-            self::$apiClient->setApiKey($apiKey);
-            self::$apiClient->setApiLanguage(\Context::getContext()->language->iso_code);
+            self::repointClient(self::$apiClient, $apiKey);
         }
 
-        if ($sandboxMode) {
-            self::$apiClient->enableSandboxMode();
-        } else {
-            self::$apiClient->disableSandboxMode();
-        }
-
-        return self::$apiClient;
+        return self::applySandboxMode(self::$apiClient, $sandboxMode);
     }
 
     /**
-     * The shared client restricts cURL to HTTPS. A local development API host set via COMFINO_DEV_API_HOST may be plain
-     * HTTP, so HTTP is allowed again for that case only.
+     * Client for requests sent through the outbound request queue: about 1 s to connect, 2 s to transfer and one
+     * attempt (never 0, which the client would turn into 3), so a failed attempt is queued quickly instead of holding
+     * the request. A separate instance, so the main client keeps its own timeouts.
+     *
+     * Like getInstance(), it is re-pointed on every call: pass the credentials of the shop the request belongs to.
      */
-    private static function getDevEnvCurlOptions(): array
-    {
-        if (!ConfigManager::useDevEnvVars() || stripos((string) ConfigManager::getApiHost(), 'http://') !== 0) {
-            return [];
+    public static function getMinimalTimeoutInstance(
+        ?bool $sandboxMode = null,
+        ?string $apiKey = null
+    ): \Comfino\Common\Api\Client {
+        [$sandboxMode, $apiKey] = self::resolveCredentials($sandboxMode, $apiKey);
+
+        if (self::$minimalTimeoutClient === null) {
+            self::$minimalTimeoutClient = self::createClient($apiKey, ConfigManager::getQueueTransportOptions());
+        } else {
+            self::repointClient(self::$minimalTimeoutClient, $apiKey);
         }
 
-        return [
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-        ];
+        return self::applySandboxMode(self::$minimalTimeoutClient, $sandboxMode);
     }
 
     /**
@@ -179,6 +144,122 @@ final class ApiClient
         self::writeCheckoutTrackIdCookie('', time() - 3600);
     }
 
+    public static function processApiError(
+        string $errorPrefix,
+        \Throwable $exception,
+        string $context = OperationContext::ApiCommunication
+    ): array {
+        // A timeout, connection error, 429 or 5xx counts toward the circuit that withdraws the payment option.
+        ApiHealth::recordFailure($exception);
+
+        return self::handleApiError($errorPrefix, $exception, $context);
+    }
+
+    /**
+     * Logs and reports an API error like processApiError(), without counting it toward the circuit: for failures that
+     * do not describe the API's current state, such as a queued request given up after its last attempt.
+     */
+    public static function reportApiError(
+        string $errorPrefix,
+        \Throwable $exception,
+        string $context = OperationContext::ApiCommunication
+    ): void {
+        self::handleApiError($errorPrefix, $exception, $context);
+    }
+
+    /**
+     * Fills in the credentials not given, from the current shop context.
+     *
+     * @return array{0: bool, 1: string|null}
+     */
+    private static function resolveCredentials(?bool $sandboxMode, ?string $apiKey): array
+    {
+        if ($sandboxMode === null) {
+            $sandboxMode = ConfigManager::isSandboxMode();
+        }
+
+        if ($apiKey === null) {
+            if ($sandboxMode) {
+                $apiKey = ConfigManager::getConfigurationValue('COMFINO_SANDBOX_API_KEY');
+            } else {
+                $apiKey = ConfigManager::getConfigurationValue('COMFINO_API_KEY');
+            }
+        }
+
+        return [$sandboxMode, $apiKey];
+    }
+
+    /**
+     * @param int[] $transportOptions [connectTimeout, transferTimeout, connectAttempts]
+     */
+    private static function createClient(?string $apiKey, array $transportOptions): \Comfino\Common\Api\Client
+    {
+        [$connectTimeout, $transferTimeout, $connectAttempts] = $transportOptions;
+
+        $client = (new ApiClientFactory())->createClient(
+            $apiKey,
+            sprintf(
+                'PS Comfino [%s], PS [%s], SF [%s], PHP [%s], %s',
+                ...array_merge(
+                    array_values(ConfigManager::getEnvironmentInfo([
+                        'plugin_version',
+                        'shop_version',
+                        'symfony_version',
+                        'php_version',
+                    ])),
+                    [\Tools::getShopDomain()]
+                )
+            ),
+            ConfigManager::getApiHost(),
+            \Context::getContext()->language->iso_code,
+            $connectTimeout,
+            $transferTimeout,
+            $connectAttempts,
+            self::getDevEnvCurlOptions()
+        );
+
+        $client->addCustomHeader('Comfino-Build-Timestamp', (string) COMFINO_BUILD_TS);
+        $client->setClientHostName(\Tools::getShopDomain());
+
+        return $client;
+    }
+
+    private static function repointClient(\Comfino\Common\Api\Client $client, ?string $apiKey): void
+    {
+        $client->setCustomApiHost(ConfigManager::getApiHost());
+        $client->setApiKey($apiKey);
+        $client->setApiLanguage(\Context::getContext()->language->iso_code);
+    }
+
+    private static function applySandboxMode(
+        \Comfino\Common\Api\Client $client,
+        bool $sandboxMode
+    ): \Comfino\Common\Api\Client {
+        if ($sandboxMode) {
+            $client->enableSandboxMode();
+        } else {
+            $client->disableSandboxMode();
+        }
+
+        return $client;
+    }
+
+    /**
+     * The shared client restricts cURL to HTTPS. A local development API host set via COMFINO_DEV_API_HOST may be plain
+     * HTTP, so HTTP is allowed again for that case only.
+     */
+    private static function getDevEnvCurlOptions(): array
+    {
+        if (!ConfigManager::useDevEnvVars() || stripos((string) ConfigManager::getApiHost(), 'http://') !== 0) {
+            return [];
+        }
+
+        return [
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+        ];
+    }
+
     /**
      * Writes the checkout trackId cookie (an expiry in the past deletes it).
      */
@@ -216,11 +297,11 @@ final class ApiClient
         }
     }
 
-    public static function processApiError(
-        string $errorPrefix,
-        \Throwable $exception,
-        string $context = OperationContext::ApiCommunication
-    ): array {
+    /**
+     * @return array{title: string, error_details: mixed}
+     */
+    private static function handleApiError(string $errorPrefix, \Throwable $exception, string $context): array
+    {
         $userErrorMessage = Main::translate(
             'There was a technical problem. Please try again in a moment and it should work!'
         );

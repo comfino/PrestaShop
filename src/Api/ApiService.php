@@ -38,6 +38,7 @@ use Comfino\Order\StatusAdapter;
 use Comfino\PluginShared\CacheManager;
 use Comfino\Telemetry\ShopEnvironmentReporter;
 use Comfino\View\SettingsForm;
+use ComfinoExternal\Psr\Http\Message\ServerRequestInterface;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -75,10 +76,149 @@ final class ApiService
         );
     }
 
+    /**
+     * API keys that signed requests of the current shop scope are verified against, empty ones already removed.
+     *
+     * The test environment key is accepted only while the shop actually runs in sandbox mode. Accepting both keys at
+     * once doubles the signature verification surface without any functional gain, and it mirrors
+     * ConfigManager::getApiKey(), which selects a single key by the same flag.
+     *
+     * @return string[]
+     */
+    public static function getSignatureKeys(): array
+    {
+        $apiKeys = [ConfigManager::getConfigurationValue('COMFINO_API_KEY')];
+
+        if (ConfigManager::isSandboxMode()) {
+            $apiKeys[] = ConfigManager::getConfigurationValue('COMFINO_SANDBOX_API_KEY');
+        }
+
+        return self::filterApiKeys($apiKeys);
+    }
+
     public static function init(): void
     {
         // Endpoints are registered when the manager of a scope is created (see getEndpointManager()).
         self::getEndpointManager();
+    }
+
+    public static function getControllerUrl(
+        string $controllerName,
+        array $params = [],
+        bool $withLangId = true
+    ): string {
+        $url = \Context::getContext()->link->getModuleLink(COMFINO_MODULE_NAME, $controllerName, $params, true);
+
+        return $withLangId ? $url : preg_replace('/&?id_lang=\d+&?/', '', $url);
+    }
+
+    public static function getControllerPath(
+        string $controllerName,
+        array $params = [],
+        bool $withLangId = true
+    ): string {
+        $controllerUrl = self::getControllerUrl($controllerName, $params, $withLangId);
+        $controllerPath = parse_url($controllerUrl, PHP_URL_PATH);
+        $controllerParams = parse_url($controllerUrl, PHP_URL_QUERY);
+
+        return $controllerPath . (!empty($controllerParams) ? '?' . $controllerParams : '');
+    }
+
+    public static function getEndpointUrl(string $endpointName): string
+    {
+        if (($endpoint = self::getEndpointManager()->getEndpointByName($endpointName)) !== null) {
+            return $endpoint->getEndpointUrl();
+        }
+
+        return '';
+    }
+
+    public static function getValidationKey(): string
+    {
+        return self::getEndpointManager()->getValidationKey();
+    }
+
+    public static function getCrSignature(string $requestData): string
+    {
+        return self::getEndpointManager()->getCrSignature($requestData);
+    }
+
+    public static function processRequest(string $endpointName): string
+    {
+        $endpointManager = self::getEndpointManager();
+        $request = self::getServerRequest($endpointManager);
+
+        if (ConfigManager::isDebugMode()) {
+            $requestBody = $request->getBody()->getContents();
+
+            // Rewind, so the endpoint manager still reads the full body.
+            $request->getBody()->rewind();
+
+            DebugLogger::logEvent(
+                '[REST API request]',
+                'processRequest',
+                [
+                    '$endpointName' => $endpointName,
+                    'METHOD' => $request->getMethod(),
+                    'PARAMS' => $request->getQueryParams(),
+                    'HEADERS' => $request->getHeaders(),
+                    'BODY' => $requestBody,
+                ]
+            );
+        }
+
+        if (empty($endpointManager->getRegisteredEndpoints())) {
+            http_response_code(503);
+
+            return 'Endpoint manager not initialized.';
+        }
+
+        $response = $endpointManager->processRequest($endpointName, $request);
+
+        foreach ($response->getHeaders() as $headerName => $headerValues) {
+            foreach ($headerValues as $headerValue) {
+                header(sprintf('%s: %s', $headerName, $headerValue), false);
+            }
+        }
+
+        $responseBody = $response->getBody()->getContents();
+
+        http_response_code($response->getStatusCode());
+
+        if (ConfigManager::isDebugMode() && $response->getStatusCode() !== 200) {
+            DebugLogger::logEvent(
+                '[REST API response]',
+                'processRequest',
+                [
+                    '$endpointName' => $endpointName,
+                    'RECEIVED-CR-SIGNATURE-FINGERPRINT' => $endpointManager->getReceivedCrSignatureFingerprint(),
+                    'CALCULATED-CR-SIGNATURE-FINGERPRINT' => $endpointManager->getCalculatedCrSignature(),
+                    'HEADERS' => $response->getHeaders(),
+                    'STATUS' => $response->getStatusCode(),
+                    'BODY' => $responseBody,
+                ]
+            );
+        }
+
+        return !empty($responseBody) ? $responseBody : $response->getReasonPhrase();
+    }
+
+    /**
+     * Server parameters with string keys only. Some server setups put integer keys into $_SERVER, and the request
+     * header parser of the shared library expects strings: such a request failed with a TypeError and its status
+     * notification was lost.
+     *
+     * @return array<string, mixed>
+     */
+    public static function filterServerParams(array $serverParams): array
+    {
+        return array_filter(
+            $serverParams,
+            static function ($key): bool {
+                return is_string($key);
+            },
+            ARRAY_FILTER_USE_KEY
+        );
     }
 
     private static function registerEndpoints(RestEndpointManager $endpointManager): void
@@ -126,105 +266,19 @@ final class ApiService
         );
     }
 
-    public static function getControllerUrl(
-        string $controllerName,
-        array $params = [],
-        bool $withLangId = true
-    ): string {
-        $url = \Context::getContext()->link->getModuleLink(COMFINO_MODULE_NAME, $controllerName, $params, true);
-
-        return $withLangId ? $url : preg_replace('/&?id_lang=\d+&?/', '', $url);
-    }
-
-    public static function getControllerPath(
-        string $controllerName,
-        array $params = [],
-        bool $withLangId = true
-    ): string {
-        $controllerUrl = self::getControllerUrl($controllerName, $params, $withLangId);
-        $controllerPath = parse_url($controllerUrl, PHP_URL_PATH);
-        $controllerParams = parse_url($controllerUrl, PHP_URL_QUERY);
-
-        return $controllerPath . (!empty($controllerParams) ? '?' . $controllerParams : '');
-    }
-
-    public static function getEndpointUrl(string $endpointName): string
+    /**
+     * Builds the incoming request from a copy of $_SERVER without non-string keys (see filterServerParams()).
+     */
+    private static function getServerRequest(RestEndpointManager $endpointManager): ServerRequestInterface
     {
-        if (($endpoint = self::getEndpointManager()->getEndpointByName($endpointName)) !== null) {
-            return $endpoint->getEndpointUrl();
+        $serverParams = $_SERVER;
+        $_SERVER = self::filterServerParams($serverParams);
+
+        try {
+            return $endpointManager->getServerRequest();
+        } finally {
+            $_SERVER = $serverParams;
         }
-
-        return '';
-    }
-
-    public static function getValidationKey(): string
-    {
-        return self::getEndpointManager()->getValidationKey();
-    }
-
-    public static function getCrSignature(string $requestData): string
-    {
-        return self::getEndpointManager()->getCrSignature($requestData);
-    }
-
-    public static function processRequest(string $endpointName): string
-    {
-        $endpointManager = self::getEndpointManager();
-
-        if (ConfigManager::isDebugMode()) {
-            $request = $endpointManager->getServerRequest();
-            $requestBody = $request->getBody()->getContents();
-
-            // Rewind, so the endpoint manager still reads the full body.
-            $request->getBody()->rewind();
-
-            DebugLogger::logEvent(
-                '[REST API request]',
-                'processRequest',
-                [
-                    '$endpointName' => $endpointName,
-                    'METHOD' => $request->getMethod(),
-                    'PARAMS' => $request->getQueryParams(),
-                    'HEADERS' => $request->getHeaders(),
-                    'BODY' => $requestBody,
-                ]
-            );
-        }
-
-        if (empty($endpointManager->getRegisteredEndpoints())) {
-            http_response_code(503);
-
-            return 'Endpoint manager not initialized.';
-        }
-
-        $response = $endpointManager->processRequest($endpointName);
-
-        foreach ($response->getHeaders() as $headerName => $headerValues) {
-            foreach ($headerValues as $headerValue) {
-                header(sprintf('%s: %s', $headerName, $headerValue), false);
-            }
-        }
-
-        $responseBody = $response->getBody()->getContents();
-
-        http_response_code($response->getStatusCode());
-
-        if (ConfigManager::isDebugMode() && $response->getStatusCode() !== 200) {
-            DebugLogger::logEvent(
-                '[REST API response]',
-                'processRequest',
-                [
-                    '$endpointName' => $endpointName,
-                    'RECEIVED-CR-SIGNATURE-FINGERPRINT' => $endpointManager->getReceivedCrSignatureFingerprint(),
-                    'CALCULATED-CR-SIGNATURE-FINGERPRINT' => $endpointManager->getCalculatedCrSignature(),
-                    'HEADERS' => $response->getHeaders(),
-                    'STATUS' => $response->getStatusCode(),
-                    'BODY' => $responseBody,
-                ]
-            );
-        }
-
-        return !empty($responseBody) ? $responseBody : $response->getReasonPhrase();
     }
 
     /**
@@ -238,20 +292,11 @@ final class ApiService
         $scope = ConfigManager::getCurrentScope();
 
         if (!isset(self::$endpointManagers[$scope])) {
-            $apiKeys = [ConfigManager::getConfigurationValue('COMFINO_API_KEY')];
-
-            /* The test environment key is accepted only while the shop actually runs in sandbox mode. Accepting
-               both keys at once doubles the signature verification surface without any functional gain, and it
-               mirrors ConfigManager::getApiKey(), which selects a single key by the same flag. */
-            if (ConfigManager::isSandboxMode()) {
-                $apiKeys[] = ConfigManager::getConfigurationValue('COMFINO_SANDBOX_API_KEY');
-            }
-
             self::$endpointManagers[$scope] = (new ApiServiceFactory())->createService(
                 'PrestaShop',
                 _PS_VERSION_,
                 COMFINO_VERSION,
-                self::filterApiKeys($apiKeys),
+                self::getSignatureKeys(),
                 $scope
             );
 

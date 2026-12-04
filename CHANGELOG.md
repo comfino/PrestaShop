@@ -1,5 +1,42 @@
 # Changelog
 
+## [4.5.0](https://github.com/comfino/PrestaShop/tree/4.5.0) (unreleased)
+
+### Added
+- Order cancellations are retried automatically when ComfinoPay is temporarily unreachable.
+- Error reports are kept and sent again when ComfinoPay is temporarily unreachable.
+- The Plugin diagnostics tab shows the connection state, waiting cancellations and whether all module files come from the same version; a back office notice appears when cancellations are on hold.
+- ComfinoPay stays available as a simple payment method when the payment window cannot be loaded.
+- The checkout payment label can show the names of the selected financing offers, separated by commas.
+- Added a standalone-calculator mode for the price widget.
+- Added shopper journey statistics settings, including an optional consent checkbox for shops without their own cookie banner.
+- Module errors also appear in Advanced Parameters > Logs, without personal data.
+- Added an "External services" section to the documentation.
+
+### Changed
+- API key fields are masked: a saved key is never shown, and leaving a field empty keeps it.
+- The ComfinoPay payment option is hidden for a few minutes while ComfinoPay does not answer.
+- Financing offer, widget type and creditor lists are cached more carefully: a failed request is not repeated for a few minutes, the last good list is used while ComfinoPay does not answer, and shops no longer refresh the lists all at the same time.
+- The checkout page no longer waits for the payment window, and the window is more stable in one-page checkouts.
+- The financing offer of an order is checked against the order amount, and every change is noted on the order.
+- Before an order is marked as paid, its amount is verified; a mismatch leaves the order unchanged and adds a private note.
+- Item prices sent with an order match the prices actually charged for each cart line.
+- The module no longer contacts ComfinoPay before an API key is entered.
+- The update notice is shown only to staff who can manage the module.
+- Module upgrades remove files that the new version no longer ships.
+
+### Security
+- Orders can be placed only from the shop's own checkout.
+- Custom CSS addresses must use HTTPS and the shop's own domain.
+- The payment error page shows only predefined messages, and the module version is not revealed to requests that fail authorization.
+
+### Fixed
+- Prices in the price widget on PrestaShop 9.
+- Status updates from ComfinoPay are no longer lost on some server setups.
+- Uninstalling the module works even when its files are incomplete.
+- The ComfinoPay logo is no longer shown twice at checkout after the payment window becomes available again.
+- Order status names are updated to ComfinoPay also on shops that skipped an earlier upgrade step.
+
 ## [4.4.1](https://github.com/comfino/PrestaShop/tree/4.4.1) (2026-11-13)
 
 ### Changed

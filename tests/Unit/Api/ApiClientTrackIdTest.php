@@ -40,24 +40,6 @@ class ApiClientTrackIdTest extends TestCase
     const CHECKOUT_TRACK_ID = 'checkout-track-id.1';
     const SUBMITTED_TRACK_ID = '01a1d4b7-46b3-725e-86cc-0047ff6f3881';
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-        $this->resetApiClient();
-        $_COOKIE = [];
-    }
-
-    protected function tearDown()
-    {
-        $_COOKIE = [];
-        $this->resetApiClient();
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testJourneyCookieWinsWhenTrackingConsentEnabled()
     {
         \Configuration::updateValue('COMFINO_PAYWALL_TRACKING_CONSENT', '1');
@@ -134,6 +116,24 @@ class ApiClientTrackIdTest extends TestCase
 
         $this->assertNotSame(str_repeat('a', 129), $trackId);
         $this->assertRegExp('/^[A-Za-z0-9_.:-]{1,128}$/', $trackId);
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+        $this->resetApiClient();
+        $_COOKIE = [];
+    }
+
+    protected function tearDown()
+    {
+        $_COOKIE = [];
+        $this->resetApiClient();
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     /**

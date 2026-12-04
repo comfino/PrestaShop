@@ -36,20 +36,6 @@ use PHPUnit\Framework\TestCase;
  */
 class TransportClampTest extends TestCase
 {
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     /**
      * @dataProvider transportProvider
      */
@@ -78,5 +64,19 @@ class TransportClampTest extends TestCase
         TestState::resetConfigManagers();
 
         $this->assertSame([10, 11, 1], ConfigManager::getTransportOptions());
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 }

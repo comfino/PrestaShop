@@ -25,6 +25,7 @@
  */
 
 use Comfino\Api\ApiClient;
+use Comfino\Api\ApiHealth;
 use Comfino\Api\ApiService;
 use Comfino\Api\Dto\Payment\AllowedProductConfig;
 use Comfino\Api\Dto\Payment\LoanQueryCriteria;
@@ -39,8 +40,12 @@ use Comfino\FinancialProduct\ProductTypesListTypeEnum;
 use Comfino\Main;
 use Comfino\Order\LoanSelection;
 use Comfino\Order\OrderManager;
+use Comfino\Order\OrderRecord;
+use Comfino\Order\PaymentRequestGuard;
+use Comfino\PluginShared\CacheManager;
 use Comfino\Shop\Order\Order;
 use Comfino\Shop\Order\OrderInterface;
+use Comfino\View\PaymentErrorCatalogue;
 use Comfino\View\FrontendManager;
 
 if (!defined('_PS_VERSION_')) {
@@ -61,6 +66,28 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
 
         if (!($this->module instanceof Comfino) || !$this->module->active) {
             Tools::redirect('index.php?controller=order&step=1');
+
+            return;
+        }
+
+        // Only a form POST from the shop's own pages creates an order (see PaymentRequestGuard).
+        $requestMethod = isset($_SERVER['REQUEST_METHOD']) ? (string) $_SERVER['REQUEST_METHOD'] : '';
+        $secFetchSite = isset($_SERVER['HTTP_SEC_FETCH_SITE']) ? (string) $_SERVER['HTTP_SEC_FETCH_SITE'] : null;
+
+        if (!PaymentRequestGuard::isAllowed($requestMethod, $secFetchSite)) {
+            DebugLogger::logEvent(
+                '[PAYMENT GATEWAY]',
+                'Payment request refused: not a same-site POST.',
+                ['method' => Tools::safeOutput($requestMethod), 'secFetchSite' => Tools::safeOutput((string) $secFetchSite)]
+            );
+
+            $this->errors = [$this->module->l('This payment method is not available.')];
+
+            if (COMFINO_PS_17) {
+                $this->redirectWithNotifications('index.php?controller=order&step=1');
+            } else {
+                $this->redirectWithNotificationsPs16('index.php?controller=order&step=1');
+            }
 
             return;
         }
@@ -130,6 +157,10 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         $loanType = trim((string) Tools::getValue('comfino_loan_type', ''));
         $loanTerm = (int) Tools::getValue('comfino_loan_term', 0);
 
+        /* Set by the checkout when the ComfinoPay payment window could not be loaded: the shopper saw no offer, so
+           neither a posted nor a stored selection is used and the order goes out with the default offer. */
+        $sdkUnavailable = Tools::getValue('comfino_sdk_unavailable') === '1';
+
         // Optional customer-entered promotional code, written as a hidden POST input by the checkout page script.
         $promoCode = PromoCode::normalize(Tools::getValue(PromoCode::REQUEST_FIELD));
 
@@ -163,7 +194,9 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         }
 
         /* The selection must come from the shopper: the POST inputs first, then the cart-scoped cookie written by the
-           selection endpoint. Both are validated against the same allowlist. */
+           selection endpoint for the same cart total. Both are validated against the same allowlist and then against
+           the offers for the cart amount. An order is never refused because of the selection: a replacement is
+           recorded on the order instead. */
         try {
             $allowedProductTypes = SettingsManager::getAllowedProductTypes(
                 ProductTypesListTypeEnum::LIST_TYPE_PAYWALL,
@@ -174,52 +207,90 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         }
 
         $directRedirect = (bool) ConfigManager::getConfigurationValue('COMFINO_PAYWALL_DIRECT_REDIRECT', false);
-        $selection = LoanSelection::validate($loanType, $loanTerm, $allowedProductTypes);
+        // Direct redirect mode renders no payment window, so its default offer is not an emergency.
+        $sdkEmergency = $sdkUnavailable && !$directRedirect;
 
-        if ($selection === null) {
-            $missingFields = array_keys(array_filter([
-                'comfino_loan_type' => $loanType === '',
-                'comfino_loan_term' => $loanTerm === 0,
-            ]));
+        if ($sdkEmergency) {
+            $postedSelection = null;
+            $storedSelection = null;
+        } else {
+            $postedSelection = LoanSelection::validate($loanType, $loanTerm, $allowedProductTypes);
+            $storedSelection = LoanSelection::load($this->context->cookie, (int) $cart->id, LoanSelection::getCartTotal($cart));
+        }
 
-            if (empty($missingFields)) {
-                $missingFields = ['comfino_loan_type', 'comfino_loan_term'];
-            }
+        if ($storedSelection !== null) {
+            $storedSelection = LoanSelection::validate($storedSelection[0], $storedSelection[1], $allowedProductTypes);
+        }
 
-            $storedSelection = LoanSelection::load($this->context->cookie, (int) $cart->id);
+        $resolution = LoanSelection::resolve(
+            $postedSelection,
+            $storedSelection,
+            $this->getOffers($shopCart->getTotalValue(), $allowedProductTypes)
+        );
 
-            if ($storedSelection !== null) {
-                $selection = LoanSelection::validate($storedSelection[0], $storedSelection[1], $allowedProductTypes);
-            }
+        if ($resolution['selection'] === null) {
+            // No offer at all for this cart (or the API did not answer): nothing to send.
+            $this->errors = [$this->module->l('Preselected financial offer data incomplete. Please try again.')];
 
-            if ($selection !== null) {
-                if (!$directRedirect) {
-                    LoanSelection::reportNotPosted(LoanSelection::CODE_RECOVERED, $missingFields);
-                }
+            if (COMFINO_PS_17) {
+                $this->redirectWithNotifications('index.php?controller=order&step=1');
             } else {
-                /* Emergency path: a safe default product is better than a lost order, because the shopper can still
-                   change the financing offer on the ComfinoPay application page after the redirect. Direct redirect
-                   mode renders no paywall and fires no selection event, so it is the documented behaviour there. */
-                $defaultProduct = LoanSelection::selectDefaultProduct($this->getFinancialProducts($shopCart->getTotalValue(), $shopCart));
+                $this->redirectWithNotificationsPs16('index.php?controller=order&step=1');
+            }
 
-                if ($defaultProduct === null) {
-                    $this->errors = [$this->module->l('Preselected financial offer data incomplete. Please try again.')];
+            return;
+        }
 
-                    if (COMFINO_PS_17) {
-                        $this->redirectWithNotifications('index.php?controller=order&step=1');
-                    } else {
-                        $this->redirectWithNotificationsPs16('index.php?controller=order&step=1');
-                    }
+        $selection = $resolution['selection'];
+        $requestedSelection = $resolution['requested'];
+        $substitutionReason = $resolution['reason'];
 
-                    return;
-                }
+        if ($sdkEmergency) {
+            $substitutionReason = LoanSelection::REASON_SDK_UNAVAILABLE;
 
-                $selection = [(string) $defaultProduct->type, (int) $defaultProduct->loanTerm];
+            LoanSelection::reportNotPosted(LoanSelection::CODE_SDK_UNAVAILABLE, ['comfino_loan_type', 'comfino_loan_term']);
+        }
 
-                if (!$directRedirect) {
-                    LoanSelection::reportNotPosted(LoanSelection::CODE_DEFAULTED, $missingFields);
+        /* Not reported in direct redirect mode: it renders no paywall and fires no selection event, so the default
+           offer is its documented behavior there. */
+        if ($resolution['source'] !== 'posted' && !$directRedirect && !$sdkEmergency) {
+            if ($postedSelection !== null) {
+                $missingFields = ['comfino_loan_type (not offered for the cart amount)'];
+            } else {
+                $missingFields = array_keys(array_filter([
+                    'comfino_loan_type' => $loanType === '',
+                    'comfino_loan_term' => $loanTerm === 0,
+                ]));
+
+                if (empty($missingFields)) {
+                    $missingFields = ['comfino_loan_type', 'comfino_loan_term'];
                 }
             }
+
+            LoanSelection::reportNotPosted(
+                $resolution['source'] === 'stored' ? LoanSelection::CODE_RECOVERED : LoanSelection::CODE_DEFAULTED,
+                $missingFields
+            );
+        }
+
+        /* Recorded as a private message on the order. Direct redirect mode has no selection to replace, so its default
+           offer is not a replacement. */
+        $orderMessage = null;
+
+        if ($substitutionReason !== null && !($directRedirect && $postedSelection === null)) {
+            $orderMessage = LoanSelection::getSubstitutionMessage(
+                $requestedSelection,
+                $selection,
+                $substitutionReason,
+                [Main::class, 'translate']
+            );
+
+            DebugLogger::logEvent('[PAYMENT]', 'Loan selection replaced', [
+                'reason' => $substitutionReason,
+                'requested' => $requestedSelection,
+                'used' => $selection,
+                'cart_id' => $cart->id,
+            ]);
         }
 
         // Every null branch above either assigned a selection or returned.
@@ -296,7 +367,7 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
             (int) \Configuration::get('COMFINO_CREATED'),
             (float) ($shopCart->getTotalValue() / 100),
             $this->module->displayName,
-            null,
+            $orderMessage,
             '',
             (int) $this->context->currency->id,
             false,
@@ -335,8 +406,16 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         // Create Order object with real order ID for ComfinoPay API.
         $order = $this->createOrder($orderId, $loanType, $loanTerm, $returnUrl, $shopCart, $shopCustomer, $promoCode, $directRedirect);
 
+        /* The offer and the total sent with the order: answered in the status notification snapshot and checked before
+           the order is marked paid. Written before the request, so the row exists when the first notification comes. */
+        if (!OrderRecord::save((int) $this->module->currentOrder, $loanType, $loanTerm, (int) $order->getCart()->getTotalAmount())) {
+            DebugLogger::logEvent('[PAYMENT]', 'Order record not written.', ['order_id' => $this->module->currentOrder]);
+        }
+
         try {
             $applicationUrl = ApiClient::getInstance()->createOrder($order)->applicationUrl;
+
+            ApiHealth::recordSuccess();
 
             if (!$this->isAllowedApplicationUrl($applicationUrl)) {
                 DebugLogger::logEvent(
@@ -364,7 +443,8 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
                 $e
             );
 
-            Tools::redirect(ApiService::getControllerUrl('error', ['error' => $e->getMessage()]));
+            // Only a code from the fixed catalogue travels in the URL, never the error text.
+            Tools::redirect(ApiService::getControllerUrl('error', ['error' => PaymentErrorCatalogue::getCodeForException($e)]));
         } finally {
             if (($apiRequest = ApiClient::getInstance()->getRequest()) !== null) {
                 DebugLogger::logEvent(
@@ -473,15 +553,31 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
     }
 
     /**
-     * @return \Comfino\Api\Dto\Payment\FinancialProduct[]
+     * Offers for the cart amount, reduced to type and terms (LoanSelection::normalizeOffers()) and cached for a few
+     * minutes per amount, product type filter and term limits, so a retried order does not ask the API again.
+     *
+     * @param int $loanAmount Cart total in grosze
+     * @param string[]|null $allowedProductTypes
+     *
+     * @return array<int, array{type: string, loanTerm: int, terms: int[]}>|null Null when the API could not be asked
      */
-    private function getFinancialProducts(int $loanAmount, Comfino\Common\Shop\Cart $shopCart): array
+    private function getOffers(int $loanAmount, ?array $allowedProductTypes): ?array
     {
+        $cacheKey = LoanSelection::getOffersCacheKey(
+            $loanAmount,
+            $allowedProductTypes,
+            SettingsManager::getAllowedProductsConfigForFrontend()
+        );
+
         try {
-            $allowedProductTypes = SettingsManager::getAllowedProductTypes(
-                ProductTypesListTypeEnum::LIST_TYPE_PAYWALL,
-                $shopCart
-            );
+            if (is_array($cachedOffers = CacheManager::get($cacheKey))) {
+                return $cachedOffers;
+            }
+        } catch (\Throwable $e) {
+            // An unreadable cache only costs an API call.
+        }
+
+        try {
             $criteria = new LoanQueryCriteria(
                 $loanAmount,
                 null,
@@ -492,12 +588,24 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
                 $this->buildAllowedProductsConfig()
             );
 
-            return ApiClient::getInstance()->getFinancialProducts($criteria)->financialProducts;
+            $offers = LoanSelection::normalizeOffers(
+                ApiClient::getInstance()->getFinancialProducts($criteria)->financialProducts
+            );
         } catch (\Throwable $e) {
-            FrontendManager::processError('Emergency financial offer retrieving error.', $e, null, null, [], '[PAYMENT]');
+            FrontendManager::processError('Financial offers retrieving error.', $e, null, null, [], '[PAYMENT]');
 
-            return [];
+            return null;
         }
+
+        if ($offers !== []) {
+            try {
+                CacheManager::set($cacheKey, $offers, LoanSelection::OFFERS_CACHE_TTL);
+            } catch (\Throwable $e) {
+                // Not cached: the next order asks the API again.
+            }
+        }
+
+        return $offers;
     }
 
     /**

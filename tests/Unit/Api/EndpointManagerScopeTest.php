@@ -41,23 +41,6 @@ class EndpointManagerScopeTest extends TestCase
     const SHOP_2_API_KEY = 'SHOP_2_PRODUCTION_KEY_0987654321';
     const REQUEST_BODY = '{"status":"ACCEPTED"}';
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        TestState::reset();
-
-        \Configuration::updateValue('COMFINO_API_KEY', self::SHOP_1_API_KEY, false, 1, 1);
-        \Configuration::updateValue('COMFINO_API_KEY', self::SHOP_2_API_KEY, false, 1, 2);
-    }
-
-    protected function tearDown(): void
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testEachShopSignsWithItsOwnKey(): void
     {
         \Shop::setShopContext(1);
@@ -94,5 +77,22 @@ class EndpointManagerScopeTest extends TestCase
         $this->expectException(AccessDenied::class);
 
         ApiService::getCrSignature(self::REQUEST_BODY);
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        TestState::reset();
+
+        \Configuration::updateValue('COMFINO_API_KEY', self::SHOP_1_API_KEY, false, 1, 1);
+        \Configuration::updateValue('COMFINO_API_KEY', self::SHOP_2_API_KEY, false, 1, 2);
+    }
+
+    protected function tearDown(): void
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 }

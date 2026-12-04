@@ -40,20 +40,6 @@ class CustomOrderStatusReclaimTest extends TestCase
         'name_pl' => 'Kredyt udzielony (ComfinoPay)',
     ];
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-    }
-
-    protected function tearDown()
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testLegacyNameDerivation()
     {
         $this->assertSame('Credit granted (Comfino)', ShopStatusManager::getLegacyStatusName(self::DETAILS['name']));
@@ -96,6 +82,20 @@ class CustomOrderStatusReclaimTest extends TestCase
         \Configuration::updateValue('COMFINO_ACCEPTED', '9');
 
         $this->assertSame(9, $this->getStatusId('COMFINO_ACCEPTED', []));
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+    }
+
+    protected function tearDown()
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     private function getStatusId(string $statusCode, array $previous): int

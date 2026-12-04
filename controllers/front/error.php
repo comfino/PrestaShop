@@ -27,6 +27,8 @@ if (!defined('_PS_VERSION_')) {
     exit;
 }
 
+use Comfino\View\PaymentErrorCatalogue;
+
 class ComfinoErrorModuleFrontController extends ModuleFrontController
 {
     public function initContent(): void
@@ -39,13 +41,16 @@ class ComfinoErrorModuleFrontController extends ModuleFrontController
             return;
         }
 
-        if (!Tools::getIsset('error')) {
+        // The page shows only messages of the fixed catalogue: an unknown or missing code goes back to the checkout.
+        $errorMessage = PaymentErrorCatalogue::getMessage((string) Tools::getValue('error'));
+
+        if ($errorMessage === null) {
             Tools::redirect('index.php?controller=order');
 
             return;
         }
 
-        $this->context->smarty->assign(['error' => Tools::getValue('error')]);
+        $this->context->smarty->assign(['error' => $errorMessage]);
 
         if (COMFINO_PS_17) {
             $this->setTemplate('module:comfino/views/templates/front/payment-error.tpl');

@@ -45,7 +45,9 @@ final class ErrorLogger
     {
         static $initialized = false;
 
-        if (!$initialized) {
+        /* Without an API key the module's PHP errors stay in the PHP log: the handlers would report them to ComfinoPay
+           before the merchant has configured the service. Checked again on the next call. */
+        if (!$initialized && ConfigManager::hasApiKey()) {
             self::getLoggerInstance()->init();
 
             $initialized = true;
@@ -55,13 +57,17 @@ final class ErrorLogger
     public static function getLoggerInstance(): Common\Backend\ErrorLogger
     {
         if (self::$errorLogger === null) {
+            // Error records are mirrored to Advanced Parameters > Logs.
+            PrestaShopLogHandler::register();
+
             self::$errorLogger = Common\Backend\ErrorLogger::getInstance(
                 ApiClient::getInstance(),
                 Main::getLogPath() . '/errors.log',
                 \Tools::getShopDomain(),
                 'PrestaShop',
                 'modules/' . COMFINO_MODULE_NAME,
-                ConfigManager::getEnvironmentInfo()
+                ConfigManager::getEnvironmentInfo(),
+                self::getReportQueue()
             );
         }
 
@@ -85,7 +91,7 @@ final class ErrorLogger
 
         $severity = Common\Backend\ErrorLogger::resolveSeverity($exception);
 
-        if ($severity === null) {
+        if ($severity === null || !ConfigManager::hasApiKey()) {
             /* Validation outcome (rejected request or invalid response, already visible at API side) - keep a local
                record only, never report it. Payloads travel as context, so the log processor redacts them. */
             $logContext = array_filter(
@@ -128,6 +134,13 @@ final class ErrorLogger
      */
     public static function sendWarning(string $category, string $context, string $errorCode, string $errorMessage): void
     {
+        if (!ConfigManager::hasApiKey()) {
+            // Not configured: a local record only.
+            self::getLoggerInstance()->logError("[$category][$context]", $errorMessage, ['error_code' => $errorCode]);
+
+            return;
+        }
+
         self::getLoggerInstance()->sendError(
             Extended\Api\Dto\Plugin\ErrorCategory::from($category),
             ErrorSeverity::from(ErrorSeverity::Warning),
@@ -140,5 +153,19 @@ final class ErrorLogger
     public static function clearLogs(): void
     {
         self::getLoggerInstance()->clearLogs();
+    }
+
+    /**
+     * With the request queue on, reports are stored in the queue and sent by its drains (at the end of the request that
+     * stored them, by the cron job, after a status update), so a report survives a ComfinoPay outage. Without it, or
+     * when the queue cannot be built, each report is sent once, right away.
+     */
+    private static function getReportQueue(): ?Common\Backend\Queue\OutboundRequestQueue
+    {
+        try {
+            return ConfigManager::isRetryQueueEnabled() ? Queue\QueueBootstrap::getErrorReportQueue() : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 }

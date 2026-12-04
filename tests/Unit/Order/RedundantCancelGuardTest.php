@@ -48,24 +48,6 @@ class RedundantCancelGuardTest extends TestCase
         'COMFINO_CANCELLED_BY_SHOP' => 103,
     ];
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        TestState::reset();
-
-        foreach (self::TERMINAL_STATUS_IDS as $orderStateCode => $orderStateId) {
-            \Configuration::updateValue($orderStateCode, $orderStateId);
-        }
-    }
-
-    protected function tearDown(): void
-    {
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     /**
      * @dataProvider cancellationStatusProvider
      */
@@ -150,6 +132,24 @@ class RedundantCancelGuardTest extends TestCase
 
         $this->assertNull(ShopStatusManager::getCancelSuppressionReason(self::ORDER_ID));
         $this->assertCount(0, \Db::$queries);
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        TestState::reset();
+
+        foreach (self::TERMINAL_STATUS_IDS as $orderStateCode => $orderStateId) {
+            \Configuration::updateValue($orderStateCode, $orderStateId);
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        TestState::reset();
+
+        parent::tearDown();
     }
 }
 

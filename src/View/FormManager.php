@@ -52,9 +52,18 @@ final class FormManager
 
         foreach (ConfigManager::CONFIG_OPTIONS as $options) {
             foreach ($options as $optionName => $optionType) {
+                // API keys are never written into the page (masked fields, see ApiKeyField).
+                if ($optionName === 'COMFINO_API_KEY' || $optionName === 'COMFINO_SANDBOX_API_KEY') {
+                    $helper->fields_value[$optionName] = '';
+
+                    continue;
+                }
+
                 $helper->fields_value[$optionName] = ConfigManager::getConfigurationValue($optionName);
 
-                if ($optionName === 'COMFINO_WIDGET_OFFER_TYPES' && is_array($helper->fields_value[$optionName])) {
+                if (($optionName === 'COMFINO_WIDGET_OFFER_TYPES' || $optionName === 'COMFINO_CHECKOUT_PRODUCT_TYPES') &&
+                    is_array($helper->fields_value[$optionName])
+                ) {
                     foreach ($helper->fields_value[$optionName] as $optionValue) {
                         $helper->fields_value["{$optionName}_{$optionValue}"] = $optionValue;
                     }
@@ -96,9 +105,7 @@ final class FormManager
                 $updateInfo = UpdateManager::checkForUpdates();
                 $githubVersion = !empty($updateInfo['github_version']) ? $updateInfo['github_version'] : null;
                 $githubVersionCheckedAt = !empty($updateInfo['checked_at']) ? $updateInfo['checked_at'] : null;
-                $releaseNotesUrl = !empty($updateInfo['release_notes_url'])
-                    ? $updateInfo['release_notes_url']
-                    : 'https://github.com/comfino/prestashop/releases';
+                $releaseNotesUrl = FrontendManager::getSecureUrl($updateInfo['release_notes_url'] ?? null);
 
                 $infoMessages[] = sprintf(
                     'PrestaShop ComfinoPay %s, PrestaShop %s, Symfony %s, PHP %s, web server %s, database %s',
@@ -120,21 +127,14 @@ final class FormManager
                 $infoMessages[] = sprintf('<b>Widget key:</b> %s', ConfigManager::getWidgetKey());
 
                 if ($githubVersion !== null) {
-                    $versionInfoRow = sprintf(
-                        '<b>Latest available version:</b> <b style="color: %s">%s</b> (%s)',
-                        version_compare($githubVersion, COMFINO_VERSION, '>') ? 'orange' : 'green',
-                        $githubVersion,
-                        version_compare($githubVersion, COMFINO_VERSION, '>')
-                            ? sprintf('<a href="%s" target="_blank">Download from GitHub</a>', $releaseNotesUrl)
-                            : 'up to date'
-                    );
-
-                    if ($githubVersionCheckedAt) {
-                        $versionInfoRow .= sprintf(
-                            ' <small style="color: #666">Last checked: %s UTC</small>',
-                            \DateTime::createFromFormat('U', $githubVersionCheckedAt)->format('Y-m-d H:i:s')
-                        );
-                    }
+                    $versionInfoRow = TemplateManager::renderModuleView('update-row', 'admin/_configure', [
+                        'update_row_version' => $githubVersion,
+                        'update_row_available' => version_compare($githubVersion, COMFINO_VERSION, '>'),
+                        'update_row_release_notes_url' => $releaseNotesUrl,
+                        'update_row_checked_at' => $githubVersionCheckedAt
+                            ? \DateTime::createFromFormat('U', $githubVersionCheckedAt)->format('Y-m-d H:i:s')
+                            : '',
+                    ]);
 
                     $infoMessages[] = $versionInfoRow;
                 } else {

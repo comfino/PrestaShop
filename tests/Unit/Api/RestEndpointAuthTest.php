@@ -47,20 +47,6 @@ class RestEndpointAuthTest extends TestCase
     const SANDBOX_API_KEY = 'SANDBOX_KEY_0987654321';
     const REQUEST_BODY = '{"COMFINO_DEBUG":true}';
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        $this->resetEndpointManager();
-    }
-
-    protected function tearDown()
-    {
-        $this->resetEndpointManager();
-
-        parent::tearDown();
-    }
-
     /**
      * @dataProvider unusableApiKeysProvider
      *
@@ -152,6 +138,20 @@ class RestEndpointAuthTest extends TestCase
             $this->requestIsAuthorized($manager, hash('sha3-256', self::SANDBOX_API_KEY . self::REQUEST_BODY)),
             'The test environment key must authorize requests while sandbox mode is enabled.'
         );
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        $this->resetEndpointManager();
+    }
+
+    protected function tearDown()
+    {
+        $this->resetEndpointManager();
+
+        parent::tearDown();
     }
 
     /**

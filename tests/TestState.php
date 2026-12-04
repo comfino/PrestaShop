@@ -26,12 +26,15 @@
 
 namespace Comfino\Tests;
 
+use Comfino\Api\ApiHealth;
 use Comfino\Api\ApiService;
 use Comfino\Common\Backend\ConfigurationManager;
 use Comfino\Common\Backend\RestEndpointManager;
 use Comfino\Common\Shop\Order\StatusApplicationContext;
 use Comfino\Common\Shop\Order\StatusManager;
 use Comfino\Configuration\ConfigManager;
+use Comfino\Queue\QueueBootstrap;
+use Comfino\Update\InstallManifest;
 
 /**
  * Resets the process-wide state that module and shared-library singletons keep between tests.
@@ -53,10 +56,21 @@ final class TestState
         \Configuration::$values = [];
         \Db::$queries = [];
         \Db::$valueResolver = null;
+        \Db::$executed = [];
+        \Db::$rowsResolver = null;
+        \Db::$executeResult = true;
+        \Db::$affectedRows = 1;
+        \Db::$insertId = 1;
         \Shop::$featureActive = false;
         \Shop::$context = \Shop::CONTEXT_ALL;
         \Shop::$contextShopId = null;
         \Shop::$contextShopGroupId = null;
+        \Shop::$shopGroups = [];
+        \Shop::$shops = [];
+
+        QueueBootstrap::reset();
+        ApiHealth::reset();
+        InstallManifest::reset();
     }
 
     public static function resetConfigManagers()

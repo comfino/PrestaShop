@@ -6,7 +6,27 @@ namespace Comfino\Api\Response;
 
 class GetUserSettings extends Base
 {
+    /**
+     * @var array<string, mixed>
+     */
     public $flags;
+
+    /**
+     * @param string $flag
+     */
+    public function hasFlag($flag): bool
+    {
+        return array_key_exists($flag, $this->flags);
+    }
+
+    /**
+     * @return array<string, mixed>
+     * @param string $flag
+     */
+    public function getFlagAttributes($flag): array
+    {
+        return is_array($this->flags[$flag] ?? null) ? $this->flags[$flag] : [];
+    }
 
     /**
      * @param mixed[]|string|bool|null|float|int $deserializedResponseBody
@@ -18,22 +38,5 @@ class GetUserSettings extends Base
         $this->checkResponseType($deserializedResponseBody['flags'], 'array', 'flags');
 
         $this->flags = $deserializedResponseBody['flags'];
-    }
-
-    /**
-     * @param string $flag
-     */
-    public function hasFlag($flag): bool
-    {
-        return array_key_exists($flag, $this->flags);
-    }
-
-    /**
-     * @return array<string,
-     * @param string $flag
-     */
-    public function getFlagAttributes($flag): array
-    {
-        return is_array($this->flags[$flag] ?? null) ? $this->flags[$flag] : [];
     }
 }

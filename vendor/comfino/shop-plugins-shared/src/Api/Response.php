@@ -19,14 +19,25 @@ use ComfinoExternal\Psr\Http\Message\ResponseInterface;
 
 abstract class Response
 {
+    /**
+     * @var Request
+     */
     protected $request;
-    
+    /**
+     * @var ResponseInterface|null
+     */
     protected $response;
-    
+    /**
+     * @var SerializerInterface
+     */
     protected $serializer;
-    
+    /**
+     * @var \Throwable|null
+     */
     protected $exception;
-    
+    /**
+     * @var string[]
+     */
     protected $headers = [];
 
     /**
@@ -280,18 +291,18 @@ abstract class Response
         return $this;
     }
 
+    /**
+     * @throws ResponseValidationError
+     * @param mixed[]|string|bool|null $deserializedResponseBody
+     */
+    abstract protected function processResponseBody($deserializedResponseBody): void;
+
     private function parseRetryAfterSeconds(): ?int
     {
         $retryAfter = $this->getHeader('Retry-After');
 
         return $retryAfter !== null && ctype_digit($retryAfter) ? (int) $retryAfter : null;
     }
-
-    /**
-     * @throws ResponseValidationError
-     * @param mixed[]|string|bool|null $deserializedResponseBody
-     */
-    abstract protected function processResponseBody($deserializedResponseBody): void;
 
     /**
      * @throws ResponseValidationError

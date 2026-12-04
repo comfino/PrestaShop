@@ -31,6 +31,7 @@ use Comfino\Api\ApiService;
 use Comfino\Api\Exception\AccessDenied;
 use Comfino\Api\Exception\AuthorizationError;
 use Comfino\Configuration\ConfigManager;
+use Comfino\Configuration\RemoteValueValidator;
 use Comfino\Configuration\SettingsManager;
 use Comfino\DebugLogger;
 use Comfino\ErrorLogger;
@@ -38,6 +39,8 @@ use Comfino\Extended\Api\Dto\Plugin\OperationContext;
 use Comfino\FinancialProduct\ProductTypesListTypeEnum;
 use Comfino\Main;
 use Comfino\PluginShared\CacheManager;
+use Comfino\Queue\QueueBootstrap;
+use Comfino\Queue\QueueDiagnostics;
 use Comfino\Telemetry\ShopEnvironmentReporter;
 use Comfino\Update\UpdateManager;
 
@@ -54,7 +57,7 @@ final class SettingsForm
      * Options kept in the configuration but not shown in the settings form (the form switch is revealed in 4.5.0).
      * The save loop skips them, so a stored value is never overwritten by a missing form field.
      */
-    private const HIDDEN_FORM_OPTIONS = ['COMFINO_PAYWALL_TRACKING_CONSENT'];
+    private const HIDDEN_FORM_OPTIONS = [];
     public const COMFINO_SUPPORT_EMAIL = 'pomoc@comfino.pl';
     public const COMFINO_SUPPORT_PHONE = '887-106-027';
 
@@ -122,6 +125,41 @@ final class SettingsForm
                 $outputType = 'error';
                 $output[] = Main::translate('Module reset failed') . ': ' . $e->getMessage();
             }
+        } elseif (\Tools::isSubmit('submit_queue_drain')) {
+            $activeTab = 'plugin_diagnostics';
+
+            // The button is not shown while the queue is off; a submitted form is refused the same way.
+            if (!ConfigManager::isRetryQueueEnabled()) {
+                $outputType = 'warning';
+                $output[] = Main::translate('Retrying of order cancellations is switched off.');
+            } else {
+                try {
+                    $drainResult = QueueBootstrap::drain();
+
+                    if ($drainResult->skipped) {
+                        $outputType = 'warning';
+                        $output[] = Main::translate(
+                            'Sending was stopped after a failed attempt and resumes in a few minutes. Try again later.'
+                        );
+                    } else {
+                        $output[] = sprintf(
+                            Main::translate('Waiting cancellations: %d sent, %d to retry, %d still waiting.'),
+                            $drainResult->processed,
+                            $drainResult->requeued,
+                            $drainResult->remaining
+                        );
+                    }
+                } catch (\Throwable $e) {
+                    $outputType = 'error';
+                    $output[] = Main::translate('Sending of waiting cancellations failed.');
+
+                    DebugLogger::logEvent(
+                        '[QUEUE]',
+                        'Manual drain failed.',
+                        ['exception' => get_class($e), 'error_message' => $e->getMessage()]
+                    );
+                }
+            }
         } elseif (\Tools::isSubmit('submit_clear_error_log')) {
             $activeTab = 'plugin_diagnostics';
 
@@ -146,6 +184,10 @@ final class SettingsForm
             }
         } elseif (\Tools::isSubmit('submit_configuration')) {
             $activeTab = \Tools::getValue('active_tab');
+            $apiKeyFields = [];
+            $newKeyEntered = false;
+            // Informational messages that do not block the save.
+            $verifiedMessages = 0;
 
             foreach (ConfigManager::CONFIG_OPTIONS[$activeTab] as $optionName => $optionType) {
                 if ($optionName !== 'COMFINO_WIDGET_KEY') {
@@ -160,6 +202,16 @@ final class SettingsForm
                                 $configurationOptions[$optionName][] = $offerType['key'];
                             }
                         }
+                    } elseif ($optionName === 'COMFINO_CHECKOUT_PRODUCT_TYPES') {
+                        $selectedProductTypes = [];
+
+                        foreach (self::getCheckoutProductTypesQuery() as $productType) {
+                            if (\Tools::getIsset("{$optionName}_{$productType['key']}")) {
+                                $selectedProductTypes[] = $productType['key'];
+                            }
+                        }
+
+                        $configurationOptions[$optionName] = ConfigManager::sortByCheckoutPriority($selectedProductTypes);
                     } elseif (!in_array($optionName, self::HIDDEN_FORM_OPTIONS, true)) {
                         $configurationOptions[$optionName] = \Tools::getValue($optionName);
                     }
@@ -170,12 +222,22 @@ final class SettingsForm
                 case 'payment_settings':
                 case 'developer_settings':
                     if ($activeTab === 'payment_settings') {
+                        // An empty field keeps the key stored in the scope being edited; the production key is required.
+                        $apiKeyFields['COMFINO_API_KEY'] = ApiKeyField::resolve(
+                            (string) \Tools::getValue('COMFINO_API_KEY'),
+                            (string) ConfigManager::getConfigurationValue('COMFINO_API_KEY'),
+                            false,
+                            true
+                        );
+
                         $sandboxMode = ConfigManager::isSandboxMode();
                         $apiKey = $sandboxMode
                             ? ConfigManager::getConfigurationValue('COMFINO_SANDBOX_API_KEY')
-                            : \Tools::getValue('COMFINO_API_KEY');
+                            : $apiKeyFields['COMFINO_API_KEY']['value'];
+                        $newKeyEntered = !$sandboxMode &&
+                            $apiKeyFields['COMFINO_API_KEY']['action'] === ApiKeyField::ACTION_SET;
 
-                        if (\Tools::isEmpty(\Tools::getValue('COMFINO_API_KEY'))) {
+                        if (!$apiKeyFields['COMFINO_API_KEY']['valid']) {
                             $output[] = sprintf($errorEmptyMsg, Main::translate('Production environment API key'));
                         }
                         if (\Tools::isEmpty(\Tools::getValue('COMFINO_PAYMENT_TEXT'))) {
@@ -186,11 +248,24 @@ final class SettingsForm
                         } elseif (!is_numeric(\Tools::getValue('COMFINO_MINIMAL_CART_AMOUNT'))) {
                             $output[] = sprintf($errorNumericFormatMsg, Main::translate('Minimal amount in cart'));
                         }
+                        if (($cssUrlError = self::validateCustomCssUrl(\Tools::getValue('COMFINO_PAYWALL_CUSTOM_CSS_URL'))) !== null) {
+                            $output[] = $cssUrlError;
+                        }
                     } else {
+                        // An empty field keeps the stored test key; only its checkbox removes it.
+                        $apiKeyFields['COMFINO_SANDBOX_API_KEY'] = ApiKeyField::resolve(
+                            (string) \Tools::getValue('COMFINO_SANDBOX_API_KEY'),
+                            (string) ConfigManager::getConfigurationValue('COMFINO_SANDBOX_API_KEY'),
+                            (bool) \Tools::getValue('COMFINO_SANDBOX_API_KEY' . ApiKeyField::REMOVE_SUFFIX),
+                            false
+                        );
+
                         $sandboxMode = (bool) \Tools::getValue('COMFINO_IS_SANDBOX');
                         $apiKey = $sandboxMode
-                            ? \Tools::getValue('COMFINO_SANDBOX_API_KEY')
+                            ? $apiKeyFields['COMFINO_SANDBOX_API_KEY']['value']
                             : ConfigManager::getConfigurationValue('COMFINO_API_KEY');
+                        $newKeyEntered = $sandboxMode &&
+                            $apiKeyFields['COMFINO_SANDBOX_API_KEY']['action'] === ApiKeyField::ACTION_SET;
 
                         if (\Tools::getIsset('COMFINO_DEV_ENV_VARS')) {
                             ConfigManager::updateConfigurationValue(
@@ -209,6 +284,11 @@ final class SettingsForm
                         try {
                             // Check if passed API key is valid.
                             $apiClient->isShopAccountActive($cacheInvalidateUrl, $configurationUrl);
+
+                            if ($newKeyEntered) {
+                                $output[] = Main::translate('API key verified.');
+                                $verifiedMessages++;
+                            }
 
                             try {
                                 // If API key is valid fetch widget key from API endpoint.
@@ -254,6 +334,16 @@ final class SettingsForm
                     }
 
                     $configurationOptions['COMFINO_WIDGET_KEY'] = $widgetKey;
+
+                    // A kept key is not written at all, so the save never copies an inherited key into this scope.
+                    foreach ($apiKeyFields as $optionName => $apiKeyField) {
+                        if ($apiKeyField['action'] === ApiKeyField::ACTION_KEEP) {
+                            unset($configurationOptions[$optionName]);
+                        } else {
+                            $configurationOptions[$optionName] = $apiKeyField['value'];
+                        }
+                    }
+
                     break;
 
                 case 'sale_settings':
@@ -371,24 +461,8 @@ final class SettingsForm
                     ];
 
                     foreach ($customCssUrlOptionNames as $customCssUrlOptionName) {
-                        if (!empty($customCssUrl = \Tools::getValue($customCssUrlOptionName))) {
-                            if (!\Validate::isUrl($customCssUrl)) {
-                                $output[] = sprintf(
-                                    Main::translate('Custom CSS URL "%s" is not valid.'),
-                                    $customCssUrl
-                                );
-                            } elseif (!\Validate::isAbsoluteUrl($customCssUrl)) {
-                                $output[] = sprintf(
-                                    Main::translate('Custom CSS URL "%s" is not absolute.'),
-                                    $customCssUrl
-                                );
-                            } elseif (stripos($customCssUrl, \Tools::getShopDomain()) === false) {
-                                $output[] = sprintf(
-                                    Main::translate('Custom CSS URL "%s" is not in shop domain "%s".'),
-                                    $customCssUrl,
-                                    \Tools::getShopDomain()
-                                );
-                            }
+                        if (($cssUrlError = self::validateCustomCssUrl(\Tools::getValue($customCssUrlOptionName))) !== null) {
+                            $output[] = $cssUrlError;
                         }
                     }
 
@@ -433,7 +507,7 @@ final class SettingsForm
                     break;
             }
 
-            if (!$widgetKeyError && count($output)) {
+            if (!$widgetKeyError && count($output) > $verifiedMessages) {
                 $outputType = 'warning';
                 $output[] = Main::translate('Settings not updated.');
             } else {
@@ -482,76 +556,6 @@ final class SettingsForm
     }
 
     /**
-     * Builds an informational banner describing which shop-context scope the settings form is currently editing, so the
-     * admin can tell "All Shops" (global/default) apart from a single shop or shop group. Returns an empty string when
-     * PrestaShop Multistore is inactive (single-shop installs render no banner and behave exactly as before).
-     */
-    private static function getMultistoreScopeMessage(): string
-    {
-        if (!\Shop::isFeatureActive()) {
-            return '';
-        }
-
-        $globalOptionsNote = Main::translate(
-            'Developer, API timeout, caching, order-status and CSP options always stay global and are shared by every shop.'
-        );
-
-        switch (\Shop::getContext()) {
-            case \Shop::CONTEXT_SHOP:
-                return sprintf(
-                    Main::translate('You are editing the ComfinoPay configuration for shop "%s". %s'),
-                    \Context::getContext()->shop->name,
-                    $globalOptionsNote
-                );
-
-            case \Shop::CONTEXT_GROUP:
-                $shopGroup = new \ShopGroup((int) \Shop::getContextShopGroupID(true));
-
-                return sprintf(
-                    Main::translate('You are editing the ComfinoPay configuration for shop group "%s". %s'),
-                    \Validate::isLoadedObject($shopGroup) ? $shopGroup->name : '',
-                    $globalOptionsNote
-                );
-
-            default: // Shop::CONTEXT_ALL
-                return Main::translate(
-                    'PrestaShop Multistore is active. You are editing the default (All Shops) ComfinoPay configuration. ' .
-                    'Settings saved here apply to every shop that does not override them; select a shop in the top ' .
-                    'bar to configure it individually.'
-                );
-        }
-    }
-
-    /**
-     * The latest available release version and "what's new" HTML, shown in the config header next to the plugin version
-     * - but only when a newer version is actually available (hidden when up to date).
-     */
-    private static function getUpdateInfoForTemplate(): array
-    {
-        $updateInfo = UpdateManager::checkForUpdates();
-
-        if (empty($updateInfo['update_available']) || empty($updateInfo['github_version'])) {
-            return ['update_available_message' => '', 'latest_release_description' => ''];
-        }
-
-        return [
-            'update_available_message' => sprintf(
-                Main::translate(
-                    'New ComfinoPay %s module version is available. You are using %s version. ' .
-                    'Please update your ComfinoPay module.'
-                ),
-                $updateInfo['github_version'],
-                COMFINO_VERSION
-            ),
-            /* Server-sanitized already; re-purified here with PrestaShop's HTML purifier, so the template output
-               stays safe per marketplace requirements. */
-            'latest_release_description' => !empty($updateInfo['description_html'])
-                ? \Tools::purifyHTML($updateInfo['description_html'])
-                : '',
-        ];
-    }
-
-    /**
      * Generates form fields configuration for module settings.
      *
      * Builds form field definitions for different configuration tabs:
@@ -593,17 +597,53 @@ final class SettingsForm
                                 'required' => false,
                             ],
                             [
-                                'type' => 'text',
+                                'type' => 'html',
                                 'label' => Main::translate('Production environment API key'),
                                 'name' => 'COMFINO_API_KEY',
                                 'required' => true,
-                                'placeholder' => Main::translate('Please enter the key provided during registration'),
+                                'html_content' => self::renderApiKeyField(
+                                    'COMFINO_API_KEY',
+                                    false,
+                                    Main::translate('Please enter the key provided during registration')
+                                ),
+                            ],
+                            [
+                                'type' => 'switch',
+                                'label' => Main::translate('Use custom payment text'),
+                                'name' => 'COMFINO_PAYMENT_TEXT_ENABLED',
+                                'desc' => Main::translate('When disabled, the payment method label shows the names of the financial products selected below instead of the text.'),
+                                'is_bool' => true,
+                                'values' => [
+                                    [
+                                        'id' => 'payment_text_enabled_on',
+                                        'value' => true,
+                                        'label' => Main::translate('Yes'),
+                                    ],
+                                    [
+                                        'id' => 'payment_text_enabled_off',
+                                        'value' => false,
+                                        'label' => Main::translate('No'),
+                                    ],
+                                ],
                             ],
                             [
                                 'type' => 'text',
                                 'label' => Main::translate('Payment text'),
                                 'name' => 'COMFINO_PAYMENT_TEXT',
                                 'required' => true,
+                                'desc' => Main::translate('Also used when no financial product is selected below.'),
+                            ],
+                            [
+                                'type' => 'checkbox',
+                                'label' => Main::translate('Financial products in the payment label'),
+                                'name' => 'COMFINO_CHECKOUT_PRODUCT_TYPES',
+                                'required' => false,
+                                'values' => [
+                                    'query' => self::getCheckoutProductTypesQuery(),
+                                    'id' => 'key',
+                                    'name' => 'name',
+                                ],
+                                'desc' => Main::translate('Used when the custom payment text is disabled.'),
                             ],
                             [
                                 'type' => 'text',
@@ -625,6 +665,44 @@ final class SettingsForm
                                     ],
                                     [
                                         'id' => 'active_off',
+                                        'value' => false,
+                                        'label' => Main::translate('No'),
+                                    ],
+                                ],
+                            ],
+                            [
+                                'type' => 'switch',
+                                'label' => Main::translate('Shopper journey statistics'),
+                                'name' => 'COMFINO_PAYWALL_TRACKING_CONSENT',
+                                'desc' => Main::translate('Links the product page and checkout visits of the same shopper into one journey in the ComfinoPay statistics. Used only when the shopper has accepted statistics cookies.'),
+                                'is_bool' => true,
+                                'values' => [
+                                    [
+                                        'id' => 'tracking_consent_on',
+                                        'value' => true,
+                                        'label' => Main::translate('Yes'),
+                                    ],
+                                    [
+                                        'id' => 'tracking_consent_off',
+                                        'value' => false,
+                                        'label' => Main::translate('No'),
+                                    ],
+                                ],
+                            ],
+                            [
+                                'type' => 'switch',
+                                'label' => Main::translate('Statistics consent for shoppers'),
+                                'name' => 'COMFINO_TRACKING_CONSENT_CONTROL',
+                                'desc' => Main::translate('Shows a ComfinoPay checkbox next to the widget and the ComfinoPay payment option, with which shoppers allow or refuse the shopper journey statistics themselves. Works only with shopper journey statistics on. Leave it off when your shop has its own cookie consent banner that passes the decision to ComfinoPay: its answer always takes precedence and hides the checkbox.'),
+                                'is_bool' => true,
+                                'values' => [
+                                    [
+                                        'id' => 'consent_control_on',
+                                        'value' => true,
+                                        'label' => Main::translate('Yes'),
+                                    ],
+                                    [
+                                        'id' => 'consent_control_off',
                                         'value' => false,
                                         'label' => Main::translate('No'),
                                     ],
@@ -935,6 +1013,32 @@ final class SettingsForm
                                 'URL for the custom calculator style. Only links from your store domain are allowed.'
                             ),
                         ],
+                        [
+                            'type' => 'switch',
+                            'label' => Main::translate('Standalone calculator'),
+                            'name' => 'COMFINO_WIDGET_DISABLE_BANNER',
+                            'desc' => Main::translate('Hides the banner on the product page. The installment calculator opens from the element given below.'),
+                            'is_bool' => true,
+                            'values' => [
+                                [
+                                    'id' => 'widget_disable_banner_on',
+                                    'value' => true,
+                                    'label' => Main::translate('Yes'),
+                                ],
+                                [
+                                    'id' => 'widget_disable_banner_off',
+                                    'value' => false,
+                                    'label' => Main::translate('No'),
+                                ],
+                            ],
+                        ],
+                        [
+                            'type' => 'text',
+                            'label' => Main::translate('Calculator trigger element'),
+                            'name' => 'COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR',
+                            'required' => false,
+                            'desc' => Main::translate('CSS selector of the element that opens the calculator, for example a button of your theme.'),
+                        ],
                     ],
                     'submit' => [
                         'title' => Main::translate('Save'),
@@ -989,10 +1093,11 @@ final class SettingsForm
                                 ),
                             ],
                             [
-                                'type' => 'text',
+                                'type' => 'html',
                                 'label' => Main::translate('Test environment API key'),
                                 'name' => 'COMFINO_SANDBOX_API_KEY',
                                 'required' => false,
+                                'html_content' => self::renderApiKeyField('COMFINO_SANDBOX_API_KEY', true),
                                 'desc' => Main::translate(
                                     'Ask the supervisor for access to the test environment (key, login, password, ' .
                                     'link). Remember, the test key is different from the production key.'
@@ -1103,6 +1208,12 @@ final class SettingsForm
                             ],
                             [
                                 'type' => 'html',
+                                'label' => Main::translate('Connection and order cancellations'),
+                                'name' => 'COMFINO_QUEUE_STATUS',
+                                'html_content' => self::renderQueueStatusSection(),
+                            ],
+                            [
+                                'type' => 'html',
                                 'label' => Main::translate('Errors log'),
                                 'name' => 'COMFINO_WIDGET_ERRORS_LOG',
                                 'html_content' => self::renderErrorLogSection(),
@@ -1132,6 +1243,126 @@ final class SettingsForm
         }
 
         return $fields;
+    }
+
+    /**
+     * Checks a custom CSS URL field: https, and a host of this shop (shop domain, SSL domain or a media server). Local
+     * development with the developer environment variables on also accepts http.
+     *
+     * @param mixed $customCssUrl Submitted value
+     *
+     * @return string|null Error message, or null when the URL is accepted or empty
+     */
+    private static function validateCustomCssUrl($customCssUrl): ?string
+    {
+        $customCssUrl = is_string($customCssUrl) ? trim($customCssUrl) : '';
+
+        if ($customCssUrl === '') {
+            return null;
+        }
+
+        if (!\Validate::isUrl($customCssUrl)) {
+            return sprintf(Main::translate('Custom CSS URL "%s" is not valid.'), $customCssUrl);
+        }
+
+        $allowedHosts = [\Tools::getShopDomain(), \Tools::getShopDomainSsl()];
+
+        foreach (['PS_MEDIA_SERVER_1', 'PS_MEDIA_SERVER_2', 'PS_MEDIA_SERVER_3'] as $mediaServerOption) {
+            if (!empty($mediaServer = \Configuration::get($mediaServerOption))) {
+                $allowedHosts[] = (string) $mediaServer;
+            }
+        }
+
+        switch (RemoteValueValidator::getShopCssUrlProblem($customCssUrl, $allowedHosts, ConfigManager::useDevEnvVars())) {
+            case null:
+                return null;
+
+            case RemoteValueValidator::CSS_URL_NOT_ABSOLUTE:
+                return sprintf(Main::translate('Custom CSS URL "%s" is not absolute.'), $customCssUrl);
+
+            case RemoteValueValidator::CSS_URL_NOT_HTTPS:
+                return sprintf(Main::translate('Custom CSS URL "%s" must use HTTPS.'), $customCssUrl);
+
+            case RemoteValueValidator::CSS_URL_FOREIGN_HOST:
+                return sprintf(
+                    Main::translate('Custom CSS URL "%s" is not in shop domain "%s".'),
+                    $customCssUrl,
+                    \Tools::getShopDomain()
+                );
+
+            default:
+                return sprintf(Main::translate('Custom CSS URL "%s" is not valid.'), $customCssUrl);
+        }
+    }
+
+    /**
+     * Builds an informational banner describing which shop-context scope the settings form is currently editing, so the
+     * admin can tell "All Shops" (global/default) apart from a single shop or shop group. Returns an empty string when
+     * PrestaShop Multistore is inactive (single-shop installs render no banner and behave exactly as before).
+     */
+    private static function getMultistoreScopeMessage(): string
+    {
+        if (!\Shop::isFeatureActive()) {
+            return '';
+        }
+
+        $globalOptionsNote = Main::translate(
+            'Developer, API timeout, caching, order-status and CSP options always stay global and are shared by every shop.'
+        );
+
+        switch (\Shop::getContext()) {
+            case \Shop::CONTEXT_SHOP:
+                return sprintf(
+                    Main::translate('You are editing the ComfinoPay configuration for shop "%s". %s'),
+                    \Context::getContext()->shop->name,
+                    $globalOptionsNote
+                );
+
+            case \Shop::CONTEXT_GROUP:
+                $shopGroup = new \ShopGroup((int) \Shop::getContextShopGroupID(true));
+
+                return sprintf(
+                    Main::translate('You are editing the ComfinoPay configuration for shop group "%s". %s'),
+                    \Validate::isLoadedObject($shopGroup) ? $shopGroup->name : '',
+                    $globalOptionsNote
+                );
+
+            default: // Shop::CONTEXT_ALL
+                return Main::translate(
+                    'PrestaShop Multistore is active. You are editing the default (All Shops) ComfinoPay configuration. ' .
+                    'Settings saved here apply to every shop that does not override them; select a shop in the top ' .
+                    'bar to configure it individually.'
+                );
+        }
+    }
+
+    /**
+     * The latest available release version and "what's new" HTML, shown in the config header next to the plugin version
+     * - but only when a newer version is actually available (hidden when up to date).
+     */
+    private static function getUpdateInfoForTemplate(): array
+    {
+        $updateInfo = UpdateManager::checkForUpdates();
+
+        if (empty($updateInfo['update_available']) || empty($updateInfo['github_version'])) {
+            return ['update_available_message' => '', 'latest_release_description' => ''];
+        }
+
+        return [
+            'update_available_message' => sprintf(
+                Main::translate(
+                    'New ComfinoPay %s module version is available. You are using %s version. ' .
+                    'Please update your ComfinoPay module.'
+                ),
+                $updateInfo['github_version'],
+                COMFINO_VERSION
+            ),
+            /* Server-sanitized already; re-purified here with PrestaShop's HTML purifier, so the template output
+               stays safe per marketplace requirements. */
+            'latest_release_description' => !empty($updateInfo['description_html'])
+                ? \Tools::purifyHTML($updateInfo['description_html'])
+                : '',
+        ];
     }
 
     /**
@@ -1263,6 +1494,69 @@ final class SettingsForm
             'module-reset',
             'admin/_configure',
             []
+        );
+    }
+
+    /**
+     * Financial product types of the checkout label checkboxes, in label priority order.
+     *
+     * @return array<int, array{key: string, name: string, val: string}>
+     */
+    private static function getCheckoutProductTypesQuery(): array
+    {
+        $productTypes = [];
+
+        foreach (SettingsManager::getProductTypesSelectList(ProductTypesListTypeEnum::LIST_TYPE_PAYWALL) as $option) {
+            if ($option['key'] !== 'error') {
+                $productTypes[$option['key']] = $option + ['val' => $option['key']];
+            }
+        }
+
+        $sorted = [];
+
+        foreach (ConfigManager::sortByCheckoutPriority(array_keys($productTypes)) as $productType) {
+            $sorted[] = $productTypes[$productType];
+        }
+
+        return $sorted;
+    }
+
+    /**
+     * Renders a masked API key field: an empty password input and the hint with the last characters of the key stored
+     * in the scope being edited (see ApiKeyField).
+     */
+    private static function renderApiKeyField(string $optionName, bool $removable, string $placeholder = ''): string
+    {
+        return TemplateManager::renderModuleView(
+            'api-key-field',
+            'admin/_configure',
+            ApiKeyField::getTemplateVariables(
+                $optionName,
+                (string) ConfigManager::getConfigurationValue($optionName),
+                $removable,
+                $placeholder
+            )
+        );
+    }
+
+    /**
+     * Renders the connection health, request queue and module file consistency section.
+     */
+    private static function renderQueueStatusSection(): string
+    {
+        try {
+            $diagnostics = QueueDiagnostics::collect();
+        } catch (\Throwable $e) {
+            return '';
+        }
+
+        return TemplateManager::renderModuleView(
+            'queue-status',
+            'admin/_configure',
+            [
+                'queue_diagnostics' => $diagnostics,
+                'queue_drain_url' => ApiService::getControllerUrl('processqueue', [], false),
+            ]
         );
     }
 
