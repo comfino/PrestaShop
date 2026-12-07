@@ -57,8 +57,7 @@ final class OrderManager
 
                 $quantity = (int) $product['cart_quantity'];
                 $taxRulesGroupId = \Product::getIdTaxRulesGroupByIdProduct($product['id_product']);
-                $grossPrice = (int) round(round(\Product::getPriceStatic($product['id_product']), 2) * 100);
-                $netPrice = (int) round(round(\Product::getPriceStatic($product['id_product'], false), 2) * 100);
+                list($grossPrice, $netPrice) = self::getLinePrices($product, false);
 
                 return new CartItem(
                     new Product(
@@ -142,8 +141,10 @@ final class OrderManager
      */
     public static function getShopCartFromOrder(\Order $order)
     {
-        $totalValue = (int) round(round($order->getTotalProductsWithTaxes(), 2) * 100);
-        $totalNetValue = (int) round(round($order->getTotalProductsWithoutTaxes(), 2) * 100);
+        /* The order total with shipping and vouchers, as on the cart path - the items, the delivery cost and the
+           balancing line then add up to it. */
+        $totalValue = (int) round(round($order->total_paid, 2) * 100);
+        $totalNetValue = (int) round(round($order->total_paid_tax_excl, 2) * 100);
         $totalTaxValue = $totalValue - $totalNetValue;
 
         $cartItems = array_map(
@@ -152,8 +153,7 @@ final class OrderManager
 
                 $quantity = (int) $product['cart_quantity'];
                 $taxRulesGroupId = \Product::getIdTaxRulesGroupByIdProduct($product['id_product']);
-                $grossPrice = (int) round(round(\Product::getPriceStatic($product['id_product']), 2) * 100);
-                $netPrice = (int) round(round(\Product::getPriceStatic($product['id_product'], false), 2) * 100);
+                list($grossPrice, $netPrice) = self::getLinePrices($product, true);
 
                 return new CartItem(
                     new Product(
@@ -237,6 +237,47 @@ final class OrderManager
                 ),
             ]
         );
+    }
+
+    /**
+     * Per-unit gross and net price of a cart or order line in grosze, taken from the line itself (chosen combination,
+     * specific prices, quantity discounts). Falls back to the catalogue price of the product when the line carries no
+     * usable totals. Never throws.
+     *
+     * @param array $row row of Cart::getProducts() or Order::getCartProducts()
+     * @param bool $is_order_row
+     *
+     * @return int[] [gross, net]
+     */
+    private static function getLinePrices(array $row, $is_order_row)
+    {
+        if ($is_order_row) {
+            $quantity = isset($row['product_quantity']) ? (int) $row['product_quantity'] : 0;
+            $total_gross = isset($row['total_price_tax_incl']) ? $row['total_price_tax_incl'] : null;
+            $total_net = isset($row['total_price_tax_excl']) ? $row['total_price_tax_excl'] : null;
+        } else {
+            $quantity = isset($row['cart_quantity']) ? (int) $row['cart_quantity'] : 0;
+            $total_gross = isset($row['total_wt']) ? $row['total_wt'] : null;
+            $total_net = isset($row['total']) ? $row['total'] : null;
+        }
+
+        if ($quantity > 0 && is_numeric($total_gross) && is_numeric($total_net)) {
+            return [
+                (int) round(round((float) $total_gross / $quantity, 2) * 100),
+                (int) round(round((float) $total_net / $quantity, 2) * 100),
+            ];
+        }
+
+        try {
+            $product_id = isset($row['id_product']) ? (int) $row['id_product'] : 0;
+
+            return [
+                (int) round(round(\Product::getPriceStatic($product_id), 2) * 100),
+                (int) round(round(\Product::getPriceStatic($product_id, false), 2) * 100),
+            ];
+        } catch (\Exception $e) {
+            return [0, 0];
+        }
     }
 
     /**

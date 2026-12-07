@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.6.2](https://github.com/comfino/PrestaShop/tree/3.6.2) (2026-12-07)
+
+**Maintenance release of the legacy 3.x line.** The 3.6.x line receives only critical fixes; shops able to run PHP
+7.1+ should move to the 4.x line.
+
+### Added
+- ComfinoPay now receives the order's products and totals when it updates an order's payment status.
+- The module documentation now lists the ComfinoPay services the module connects to and the data it sends, and the cookies and browser storage the widget uses.
+- New settings for ComfinoPay shopper statistics: linking a customer's product page and checkout visits, and a checkbox with which customers allow or refuse the statistics themselves. Both are off by default; nothing is stored in the customer's browser while they are off.
+
+### Changed
+- Customers can always finish a ComfinoPay order, even when the offer selection could not load; they choose the offer on the ComfinoPay pages, and the order gets a note saying the default offer was used.
+- When the ComfinoPay payment window cannot be loaded, the payment method stays visible with its logo and a short note instead of disappearing.
+
+### Fixed
+- Product prices sent to ComfinoPay now match the chosen variant and quantity, and order totals include shipping and discounts.
+- The ComfinoPay payment window keeps working when the checkout page stays open for a long time.
+
+### Security
+- An order is no longer marked as paid when the financed amount does not match the order total; the order gets a note to check it.
+- The module contacts ComfinoPay only after an API key is entered.
+
 ## [3.6.1](https://github.com/comfino/PrestaShop/tree/3.6.1) (2026-10-28)
 
 **Maintenance release of the legacy 3.x line.** The 3.6.x line receives only critical fixes; shops able to run PHP

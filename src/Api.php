@@ -210,6 +210,45 @@ class Api
     }
 
     /**
+     * Financial products offered for an amount, in the order returned by the API. Called only when an order arrives
+     * without a usable offer selection, to pick the default offer. Never called while the circuit breaker is open.
+     *
+     * @param int $loan_amount cart total in grosze
+     * @param string[]|null $product_types allowed product types, null for no filter
+     *
+     * @return array[]|bool list of offers (each with at least "type" and "loanTerm"), false on failure
+     */
+    public static function getFinancialProducts($loan_amount, $product_types = null)
+    {
+        if (!self::hasApiKey() || ApiCache::isCircuitOpen()) {
+            return false;
+        }
+
+        $query = ['loanAmount' => (int) $loan_amount];
+
+        if (is_array($product_types) && count($product_types)) {
+            $query['productTypes'] = implode(',', array_map('strval', $product_types));
+        }
+
+        $response = self::sendRequest(
+            self::getApiHost() . '/v1/financial-products?' . http_build_query($query),
+            'GET'
+        );
+
+        if ($response === false || count(self::$last_errors)) {
+            ApiCache::recordFailure();
+
+            return false;
+        }
+
+        ApiCache::recordSuccess();
+
+        $financial_products = json_decode($response, true);
+
+        return is_array($financial_products) ? array_values(array_filter($financial_products, 'is_array')) : false;
+    }
+
+    /**
      * @param string $list_type
      * @param bool $use_public_names When true, returns customer-facing names (for the frontend SDK) instead of the
      *                               admin-facing names used in the plugin's own settings UI. The API may return either
@@ -246,6 +285,10 @@ class Api
      */
     private static function fetchProductTypeNames($list_type)
     {
+        if (!self::hasApiKey()) {
+            return false;
+        }
+
         $cache_key = self::cacheKey('product_types_' . $list_type);
         $cached_names = ApiCache::get($cache_key);
 
@@ -682,6 +725,25 @@ class Api
     public static function getApiKey()
     {
         return self::$api_key;
+    }
+
+    /**
+     * True when an API key is set for the active environment. Nothing is sent to ComfinoPay before that. Reads the
+     * settings directly when init() has not run yet (the error handlers are installed before it in some hooks).
+     *
+     * @return bool
+     */
+    public static function hasApiKey()
+    {
+        if (self::$api_key !== null) {
+            return is_string(self::$api_key) && trim(self::$api_key) !== '';
+        }
+
+        $api_key = \Configuration::get('COMFINO_IS_SANDBOX')
+            ? \Configuration::get('COMFINO_SANDBOX_API_KEY')
+            : \Configuration::get('COMFINO_API_KEY');
+
+        return is_string($api_key) && trim($api_key) !== '';
     }
 
     /**

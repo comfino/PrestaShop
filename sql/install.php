@@ -31,6 +31,11 @@ $sql = [];
 
 $sql[] = 'DROP TABLE IF EXISTS `' . _DB_PREFIX_ . 'comfino_orders`';
 
+// The offer and the total sent with each order (status notification answer, amount check).
+require_once _PS_MODULE_DIR_ . 'comfino/src/OrderRecord.php';
+
+$sql[] = Comfino\OrderRecord::getCreateTableSql();
+
 foreach ($sql as $query) {
     if (Db::getInstance()->execute($query) == false) {
         return false;

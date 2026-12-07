@@ -322,21 +322,7 @@ class ErrorLogger
         // An HTML error page would otherwise land in the log and in the report in full, styles and scripts included.
         $api_response = self::summarizeResponseBody($api_response);
 
-        $error = new ShopPluginError(
-            \Tools::getShopDomain(),
-            'PrestaShop',
-            [
-                'plugin_version' => COMFINO_VERSION,
-                'shop_version' => _PS_VERSION_,
-                'symfony_version' => COMFINO_PS_17 && class_exists('\Symfony\Component\HttpKernel\Kernel')
-                    ? \Symfony\Component\HttpKernel\Kernel::VERSION
-                    : 'n/a',
-                'php_version' => PHP_VERSION,
-                'server_software' => Tools::getServerValue('SERVER_SOFTWARE'),
-                'server_name' => Tools::getServerValue('SERVER_NAME'),
-                'server_addr' => Tools::getServerValue('SERVER_ADDR'),
-                'database_version' => \Db::getInstance()->getVersion(),
-            ],
+        $error = self::createError(
             $error_code,
             "$error_prefix: $error_message",
             $api_request_url,
@@ -345,7 +331,8 @@ class ErrorLogger
             $stack_trace
         );
 
-        if (!Api::sendLoggedError($error)) {
+        // Nothing is sent to ComfinoPay before an API key is entered - the error stays in the local log.
+        if (!Api::hasApiKey() || !Api::sendLoggedError($error)) {
             $request_info = [];
 
             if ($api_request_url !== null) {
@@ -370,6 +357,30 @@ class ErrorLogger
 
             self::logError($error_prefix, $error_message);
         }
+    }
+
+    /**
+     * Sends a report whose message must reach ComfinoPay exactly as given (no prefix), e.g. the amount mismatch report.
+     * Without an API key, or when sending fails, the report is written to the local log only.
+     *
+     * @param string $error_code at most 20 characters
+     * @param string $error_message
+     *
+     * @return bool true when the report was sent
+     */
+    public static function sendReport($error_code, $error_message)
+    {
+        try {
+            if (Api::hasApiKey() && Api::sendLoggedError(self::createError($error_code, $error_message))) {
+                return true;
+            }
+        } catch (\Exception $e) {
+            // Reporting is best-effort - the local log below keeps the details.
+        }
+
+        self::logError($error_code, $error_message);
+
+        return false;
     }
 
     /**
@@ -445,6 +456,11 @@ class ErrorLogger
             return;
         }
 
+        if (!Api::hasApiKey()) {
+            // The module is not configured yet - its handlers would have nowhere to send the errors.
+            return;
+        }
+
         static $initialized = false;
 
         if (!$initialized) {
@@ -465,6 +481,48 @@ class ErrorLogger
 
         restore_error_handler();
         restore_exception_handler();
+    }
+
+    /**
+     * @param string $error_code
+     * @param string $error_message
+     * @param string|null $api_request_url
+     * @param string|null $api_request
+     * @param string|null $api_response
+     * @param string|null $stack_trace
+     *
+     * @return ShopPluginError
+     */
+    private static function createError(
+        $error_code,
+        $error_message,
+        $api_request_url = null,
+        $api_request = null,
+        $api_response = null,
+        $stack_trace = null
+    ) {
+        return new ShopPluginError(
+            \Tools::getShopDomain(),
+            'PrestaShop',
+            [
+                'plugin_version' => COMFINO_VERSION,
+                'shop_version' => _PS_VERSION_,
+                'symfony_version' => COMFINO_PS_17 && class_exists('\Symfony\Component\HttpKernel\Kernel')
+                    ? \Symfony\Component\HttpKernel\Kernel::VERSION
+                    : 'n/a',
+                'php_version' => PHP_VERSION,
+                'server_software' => Tools::getServerValue('SERVER_SOFTWARE'),
+                'server_name' => Tools::getServerValue('SERVER_NAME'),
+                'server_addr' => Tools::getServerValue('SERVER_ADDR'),
+                'database_version' => \Db::getInstance()->getVersion(),
+            ],
+            $error_code,
+            $error_message,
+            $api_request_url,
+            $api_request,
+            $api_response,
+            $stack_trace
+        );
     }
 
     /**

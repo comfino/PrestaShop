@@ -53,6 +53,8 @@ class ConfigManager
             'COMFINO_PAYMENT_TEXT_ENABLED',
             'COMFINO_PAYMENT_TEXT',
             'COMFINO_MINIMAL_CART_AMOUNT',
+            'COMFINO_PAYWALL_TRACKING_CONSENT',
+            'COMFINO_TRACKING_CONSENT_CONTROL',
         ],
         'sale_settings' => [
             'COMFINO_PRODUCT_CATEGORY_FILTERS',
@@ -147,6 +149,8 @@ class ConfigManager
         'COMFINO_IS_SANDBOX' => 'bool',
         'COMFINO_DEV_ENV_VARS' => 'bool',
         'COMFINO_PAYMENT_TEXT_ENABLED' => 'bool',
+        'COMFINO_PAYWALL_TRACKING_CONSENT' => 'bool',
+        'COMFINO_TRACKING_CONSENT_CONTROL' => 'bool',
         'COMFINO_WIDGET_ENABLED' => 'bool',
         'COMFINO_WIDGET_PRICE_OBSERVER_LEVEL' => 'int',
     ];
@@ -258,6 +262,8 @@ class ConfigManager
             'COMFINO_PAYMENT_TEXT' => 'ComfinoPay',
             'COMFINO_CHECKOUT_PRODUCT_TYPES' => 'INSTALLMENTS_ZERO_PERCENT,PAY_LATER',
             'COMFINO_MINIMAL_CART_AMOUNT' => 30,
+            'COMFINO_PAYWALL_TRACKING_CONSENT' => 0,
+            'COMFINO_TRACKING_CONSENT_CONTROL' => 0,
             'COMFINO_PRODUCT_CATEGORY_FILTERS' => '',
             'COMFINO_CAT_FILTER_AVAIL_PROD_TYPES' => 'INSTALLMENTS_ZERO_PERCENT,PAY_LATER',
             'COMFINO_WIDGET_ENABLED' => false,
@@ -750,6 +756,8 @@ class ConfigManager
             'sdkScriptUrl' => Api::getSdkScriptUrl(),
             'environment' => Api::isSandboxMode() ? 'sandbox' : 'production',
             'widgetKey' => $widget_key !== '' ? $widget_key : null,
+            'trackingConsent' => (bool) $this->getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT'),
+            'consentControl' => $this->isConsentControlEnabled(),
             'loggingToken' => PaywallAuthTokenGenerator::generateLoggingToken(
                 $widget_key,
                 $this->getErrorLoggingAccessToken()
@@ -782,6 +790,19 @@ class ConfigManager
             $config,
             static function ($value) { return $value !== null; }
         );
+    }
+
+    /**
+     * Whether the ComfinoPay SDK shows customers its statistics consent checkbox next to the widget and the payment
+     * method. Only together with the shopper journey statistics; the checkbox, its text and the stored decision belong
+     * to the SDK.
+     *
+     * @return bool
+     */
+    public function isConsentControlEnabled()
+    {
+        return (bool) $this->getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT') &&
+            (bool) $this->getConfigurationValue('COMFINO_TRACKING_CONSENT_CONTROL');
     }
 
     /**

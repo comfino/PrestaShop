@@ -27,6 +27,9 @@ if (!defined('_PS_VERSION_')) {
     exit;
 }
 
+require_once _PS_MODULE_DIR_ . 'comfino/src/AmountCheck.php';
+require_once _PS_MODULE_DIR_ . 'comfino/src/ErrorLogger.php';
+require_once _PS_MODULE_DIR_ . 'comfino/src/OrderRecord.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/StatusApplicationContext.php';
 
 /**
@@ -207,21 +210,27 @@ class OrdersList extends ObjectModel
     ];
 
     /**
+     * Statuses whose mapped states mark the order paid: the amounts are checked before they are applied.
+     */
+    const PAID_STATUSES = [self::ACCEPTED];
+
+    /**
      * @param string $order_id
      * @param string $status
+     * @param array $notification decoded notification payload (amounts and currency are read for the amount check)
      *
      * @return bool
      *
      * @throws Exception
      */
-    public static function processState($order_id, $status)
+    public static function processState($order_id, $status, array $notification = [])
     {
         /* Every state change made here fires actionOrderStatusPostUpdate - the context tells the module's hook that
            the change comes from ComfinoPay and must not be reported back to it. */
         Comfino\StatusApplicationContext::enter();
 
         try {
-            return self::applyState($order_id, $status);
+            return self::applyState($order_id, $status, $notification);
         } finally {
             Comfino\StatusApplicationContext::leave();
         }
@@ -300,12 +309,13 @@ class OrdersList extends ObjectModel
     /**
      * @param string $order_id
      * @param string $status
+     * @param array $notification
      *
      * @return bool
      *
      * @throws Exception
      */
-    private static function applyState($order_id, $status)
+    private static function applyState($order_id, $status, array $notification)
     {
         if (in_array($status, self::IGNORED_STATUSES, true)) {
             return true;
@@ -336,12 +346,140 @@ class OrdersList extends ObjectModel
         }
 
         if ($internal_status_new_id !== $internal_status_current_id) {
+            if (in_array(Tools::strtoupper($status), self::PAID_STATUSES, true) && !self::amountsMatch($order, (string) $order_id, $notification)) {
+                /* Not marked paid: the order stays in its current state. Answered like an applied status - an error
+                   would make ComfinoPay resend the same notification over and over. */
+                return true;
+            }
+
             $order->setCurrentState($internal_status_new_id);
 
             self::setSecondState($status, $order);
         }
 
         return true;
+    }
+
+    /**
+     * Checks the amounts before the order is marked paid (see Comfino\AmountCheck). On a mismatch the order is left
+     * as it is, a private message names the amounts and one report per order goes to ComfinoPay.
+     *
+     * @param OrderCore $order
+     * @param string $external_id
+     * @param array $notification
+     *
+     * @return bool
+     */
+    private static function amountsMatch(OrderCore $order, $external_id, array $notification)
+    {
+        $record = Comfino\OrderRecord::get((int) $order->id);
+        $sent = $record !== null ? $record['loan_amount'] : null;
+        $total = (int) round(round($order->total_paid, 2) * 100);
+        $currency = (string) (new Currency((int) $order->id_currency))->iso_code;
+        $notified_amount = Comfino\AmountCheck::getNotifiedInt($notification, 'orderAmount');
+        $notified_currency = isset($notification['currency']) && is_string($notification['currency'])
+            ? Tools::strtoupper(Tools::substr(trim($notification['currency']), 0, 3))
+            : null;
+        $check_since = (int) Configuration::getGlobalValue(Comfino\AmountCheck::OPTION_SINCE);
+        $placed_at = strtotime((string) $order->date_add);
+
+        $result = Comfino\AmountCheck::evaluate(
+            $sent,
+            $total,
+            $notified_amount,
+            $notified_currency,
+            $currency,
+            $check_since > 0 && $placed_at !== false && $placed_at >= $check_since
+        );
+
+        if ($result['ok']) {
+            if (!$result['checked']) {
+                Comfino\ErrorLogger::logError(
+                    'Amount check',
+                    "Order #{$order->id}: not checked, the amount sent was not recorded (order placed before the check)."
+                );
+            }
+
+            return true;
+        }
+
+        Comfino\ErrorLogger::logError(
+            'Amount check',
+            "Order #{$order->id}: not marked as paid, the amounts differ (sent: " . ($sent !== null ? $sent : 'none') .
+            ", total: $total, reported: " . ($notified_amount !== null ? $notified_amount : 'none') . ').'
+        );
+
+        if ($record === null) {
+            // An order the check applies to but without a row (the write failed): the row keeps the report mark.
+            Comfino\OrderRecord::save((int) $order->id, '', 0, null);
+        } elseif ($record['amount_mismatch_reported_at'] !== null) {
+            // A repeated notification: already recorded on the order and reported.
+            return false;
+        }
+
+        self::addPrivateMessage($order, self::getMismatchMessage(
+            $sent,
+            $total,
+            $notified_amount,
+            $currency,
+            $notified_currency !== null && $notified_currency !== '' ? $notified_currency : $currency
+        ));
+
+        Comfino\ErrorLogger::sendReport(
+            Comfino\AmountCheck::REPORT_CODE,
+            Comfino\AmountCheck::getReportMessage($external_id, $sent, $total, $notified_amount, $currency)
+        );
+
+        Comfino\OrderRecord::markMismatchReported((int) $order->id);
+
+        return false;
+    }
+
+    /**
+     * @param int|null $sent
+     * @param int $total
+     * @param int|null $notified_amount
+     * @param string $currency order currency
+     * @param string $notified_currency currency reported by ComfinoPay (the order currency when not reported)
+     *
+     * @return string
+     */
+    private static function getMismatchMessage($sent, $total, $notified_amount, $currency, $notified_currency)
+    {
+        $module = Module::getInstanceByName('comfino');
+        $translate = static function ($text) use ($module) {
+            return $module instanceof Module ? $module->l($text) : $text;
+        };
+        $not_recorded = $translate('not recorded');
+
+        return sprintf(
+            $translate('ComfinoPay: the order was not marked as paid because the amounts differ. Amount sent to ComfinoPay: %s. Order amount now: %s. Amount reported by ComfinoPay: %s. Check the order before shipping it.'),
+            $sent !== null ? Comfino\AmountCheck::formatAmount($sent, $currency) : $not_recorded,
+            Comfino\AmountCheck::formatAmount($total, $currency),
+            $notified_amount !== null ? Comfino\AmountCheck::formatAmount($notified_amount, $notified_currency) : $not_recorded
+        );
+    }
+
+    /**
+     * @param OrderCore $order
+     * @param string $text
+     *
+     * @return void
+     */
+    private static function addPrivateMessage(OrderCore $order, $text)
+    {
+        try {
+            $message = new Message();
+            $message->message = $text;
+            $message->id_cart = (int) $order->id_cart;
+            $message->id_customer = (int) $order->id_customer;
+            $message->id_order = (int) $order->id;
+            $message->private = 1;
+            $message->add();
+        } catch (Exception $e) {
+            // The local log and the report still carry the amounts.
+            Comfino\ErrorLogger::logError('Amount check', "Order #{$order->id}: order message not added.");
+        }
     }
 
     /**
