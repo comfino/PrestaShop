@@ -42,26 +42,6 @@ For legacy environments the latest version of the plugin compatible with PHP 5.6
 It can be downloaded from here: [comfino.zip](https://github.com/comfino/PrestaShop/releases/download/3.6.1/comfino.zip)  
 We strongly recommend upgrading your store environment to at least version 1.7.8.11 and using plugins version 4.x.
 
-## Order cancellations
-
-A canceled order is reported to ComfinoPay at once. If ComfinoPay cannot be reached, the cancellation waits in the
-module and is sent again later, so it reaches ComfinoPay with a delay instead of being lost. Waiting cancellations are
-sent after the next status update from ComfinoPay, by the hourly task of the "Cron tasks manager" module (cronjobs) when
-it is installed, or with the button on the Plugin diagnostics tab.
-
-Without the "Cron tasks manager" module, a system cron job can call the module's `processqueue` address. The request is
-a POST with a JSON body holding the current Unix time, signed with the shop's API key (HMAC-SHA3-256) and accepted for
-5 minutes:
-
-```bash
-API_KEY='your production API key'
-BODY="{\"tenantKey\":null,\"timestamp\":$(date +%s)}"
-SIGNATURE=$(printf '%s' "$BODY" | openssl dgst -sha3-256 -hmac "$API_KEY" | sed 's/^.* //')
-
-curl -X POST -H 'Content-Type: application/json' -H "CR-HMAC-Signature: $SIGNATURE" --data "$BODY" \
-    'https://your-shop.example/module/comfino/processqueue'
-```
-
 Page caches must not cache the module addresses `/module/comfino/widgetsession`, `/module/comfino/paywalltoken`,
 `/module/comfino/processqueue` and `/module/comfino/sdkstatus`.
 
