@@ -1,6 +1,6 @@
 # Changelog
 
-## [4.5.0](https://github.com/comfino/PrestaShop/tree/4.5.0) (unreleased)
+## [4.5.0](https://github.com/comfino/PrestaShop/tree/4.5.0) (2026-12-08)
 
 ### Added
 - Order cancellations are retried automatically when ComfinoPay is temporarily unreachable.
