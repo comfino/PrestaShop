@@ -27,6 +27,7 @@
 namespace Comfino\Update;
 
 use Comfino\Api\ApiClient;
+use Comfino\Configuration\ConfigManager;
 use Comfino\PluginShared\CacheManager;
 use ComfinoExternal\Psr\Cache\InvalidArgumentException;
 
@@ -69,6 +70,11 @@ class UpdateManager
      */
     public static function checkForUpdates(): array
     {
+        if (!ConfigManager::hasApiKey()) {
+            // Not configured: the release check contacts ComfinoPay only after an API key is entered.
+            return ['update_available' => false, 'current_version' => COMFINO_VERSION];
+        }
+
         $cacheManager = CacheManager::getCachePool();
 
         // Try to get cached result.
@@ -127,7 +133,11 @@ class UpdateManager
     private static function fetchLatestRelease(): array
     {
         try {
-            $release = ApiClient::getInstance()->getLatestPluginRelease(self::PLATFORM);
+            // The update notice summary rides on this check (UpdateNoticeLog); a library without the parameter ignores it.
+            $release = ApiClient::getInstance()->getLatestPluginRelease(
+                self::PLATFORM,
+                UpdateNoticeLog::getReport(COMFINO_VERSION)
+            );
         } catch (\Throwable $e) {
             return [
                 'update_available' => false,

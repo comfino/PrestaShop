@@ -53,8 +53,14 @@ final class RestEndpointManager
     
     public const MIN_API_KEY_LENGTH = 16;
 
+    /**
+     * @var array<string, self>
+     */
     private static $instances = [];
 
+    /**
+     * @var RestEndpointInterface[]
+     */
     private $registeredEndpoints = [];
 
     /**
@@ -65,6 +71,11 @@ final class RestEndpointManager
      * @var string|null
      */
     private $calculatedCrSignature;
+
+    /**
+     * @var bool
+     */
+    private $requestVerified = false;
 
     /**
      * @param string $platformName
@@ -126,36 +137,6 @@ final class RestEndpointManager
     protected $apiKeys;
 
     /**
-     * @param string[] $apiKeys
-     */
-    private function __construct(
-        string $platformName,
-        string $platformVersion,
-        string $pluginVersion,
-        array $apiKeys,
-        ServerRequestFactoryInterface $serverRequestFactory,
-        StreamFactoryInterface $streamFactory,
-        UriFactoryInterface $uriFactory,
-        ResponseFactoryInterface $responseFactory,
-        SerializerInterface $serializer
-    ) {
-        $this->platformName = $platformName;
-        $this->platformVersion = $platformVersion;
-        $this->pluginVersion = $pluginVersion;
-        $this->serverRequestFactory = $serverRequestFactory;
-        $this->streamFactory = $streamFactory;
-        $this->uriFactory = $uriFactory;
-        $this->responseFactory = $responseFactory;
-        $this->serializer = $serializer;
-        $this->apiKeys = array_values(array_unique(array_filter(
-            $apiKeys,
-            static function ($apiKey) {
-                return is_string($apiKey) && strlen(trim($apiKey)) >= self::MIN_API_KEY_LENGTH;
-            }
-        )));
-    }
-
-    /**
      * @param RestEndpointInterface $endpoint
      */
     public function registerEndpoint(RestEndpointInterface $endpoint): void
@@ -197,11 +178,6 @@ final class RestEndpointManager
         return $this->crSignature !== null ? self::fingerprint($this->crSignature) : null;
     }
 
-    private static function fingerprint(string $value): string
-    {
-        return substr(hash('sha256', $value), 0, 12);
-    }
-
     /**
      * @return string
      * @throws RandomException
@@ -226,7 +202,7 @@ final class RestEndpointManager
     }
 
     /**
-     * @return array<string,
+     * @return array<string, array{url: string, methods: array}>
      */
     public function getRegisteredEndpoints(): array
     {
@@ -249,6 +225,8 @@ final class RestEndpointManager
      */
     public function processRequest(?string $endpointName = null, ?ServerRequestInterface $serverRequest = null): ResponseInterface
     {
+        $this->requestVerified = false;
+
         if ($serverRequest === null) {
             $serverRequest = $this->getServerRequest();
         }
@@ -258,6 +236,8 @@ final class RestEndpointManager
         } catch (HttpErrorExceptionInterface $e) {
             return $this->getPreparedResponse($this->responseFactory->createResponse($e->getStatusCode(), $e->getMessage()));
         }
+
+        $this->requestVerified = true;
 
         if (($endpointName !== null) && ($endpoint = $this->getEndpointByName($endpointName)) !== null) {
             try {
@@ -447,15 +427,54 @@ final class RestEndpointManager
 
     protected function getPreparedResponse(ResponseInterface $response, ?array $responseData = null): ResponseInterface
     {
-        $pluginHeader = "$this->platformName $this->platformVersion, Comfino $this->pluginVersion";
+        if ($this->requestVerified) {
+            $response = $response->withHeader(
+                'Comfino-Plugin',
+                "$this->platformName $this->platformVersion, Comfino $this->pluginVersion"
+            );
+        }
 
         if ($responseData !== null) {
             return $response
                 ->withHeader('Content-Type', 'application/json')
-                ->withHeader('Comfino-Plugin', $pluginHeader)
                 ->withBody($this->streamFactory->createStream($this->serializer->serialize($responseData)));
         }
 
-        return $response->withHeader('Comfino-Plugin', $pluginHeader);
+        return $response;
+    }
+
+    /**
+     * @param string[] $apiKeys
+     */
+    private function __construct(
+        string $platformName,
+        string $platformVersion,
+        string $pluginVersion,
+        array $apiKeys,
+        ServerRequestFactoryInterface $serverRequestFactory,
+        StreamFactoryInterface $streamFactory,
+        UriFactoryInterface $uriFactory,
+        ResponseFactoryInterface $responseFactory,
+        SerializerInterface $serializer
+    ) {
+        $this->platformName = $platformName;
+        $this->platformVersion = $platformVersion;
+        $this->pluginVersion = $pluginVersion;
+        $this->serverRequestFactory = $serverRequestFactory;
+        $this->streamFactory = $streamFactory;
+        $this->uriFactory = $uriFactory;
+        $this->responseFactory = $responseFactory;
+        $this->serializer = $serializer;
+        $this->apiKeys = array_values(array_unique(array_filter(
+            $apiKeys,
+            static function ($apiKey) {
+                return is_string($apiKey) && strlen(trim($apiKey)) >= self::MIN_API_KEY_LENGTH;
+            }
+        )));
+    }
+
+    private static function fingerprint(string $value): string
+    {
+        return substr(hash('sha256', $value), 0, 12);
     }
 }

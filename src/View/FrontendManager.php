@@ -34,6 +34,7 @@ use Comfino\DebugLogger;
 use Comfino\ErrorLogger;
 use Comfino\Extended\Api\Dto\Plugin\OperationContext;
 use Comfino\Main;
+use Comfino\Queue\QueueDiagnostics;
 use Comfino\Update\UpdateManager;
 
 if (!defined('_PS_VERSION_')) {
@@ -106,6 +107,8 @@ final class FrontendManager
                     'COMFINO_WIDGET_SHOW_PROVIDER_LOGOS',
                     'COMFINO_WIDGET_CUSTOM_BANNER_CSS_URL',
                     'COMFINO_WIDGET_CUSTOM_CALCULATOR_CSS_URL',
+                    'COMFINO_WIDGET_DISABLE_BANNER',
+                    'COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR',
                 ]
             );
 
@@ -131,8 +134,9 @@ final class FrontendManager
                 'environment' => ConfigManager::isSandboxMode() ? 'sandbox' : 'production',
                 'widgetKey' => $settings['COMFINO_WIDGET_KEY'] ?? null,
                 /* No loggingToken / trackId here: the config is part of the (possibly full-page-cached) product page.
-                   The loader (views/js/front/widget-loader.js) merges the per-visitor values in. */
+                   The widget script merges the per-visitor values in from the uncached `sessionUrl` endpoint. */
                 'trackingConsent' => (bool) ConfigManager::getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT'),
+                'consentControl' => ConfigManager::isConsentControlEnabled(),
                 'widgetTargetSelector' => $settings['COMFINO_WIDGET_TARGET_SELECTOR'] ?? null,
                 'priceSelector' => $settings['COMFINO_WIDGET_PRICE_SELECTOR'] ?? null,
                 'priceAttribute' => ($settings['COMFINO_WIDGET_PRICE_ATTRIBUTE'] ?? '') ?: null,
@@ -145,6 +149,9 @@ final class FrontendManager
                 'hasPriceInput' => false,
                 'bannerCssUrl' => ($settings['COMFINO_WIDGET_CUSTOM_BANNER_CSS_URL'] ?? '') ?: null,
                 'calculatorCssUrl' => ($settings['COMFINO_WIDGET_CUSTOM_CALCULATOR_CSS_URL'] ?? '') ?: null,
+                // Standalone calculator mode: no banner, the calculator opens from the merchant's own element.
+                'components' => !empty($settings['COMFINO_WIDGET_DISABLE_BANNER']) ? 'calculator' : null,
+                'triggerSelector' => ($settings['COMFINO_WIDGET_CALCULATOR_TRIGGER_SELECTOR'] ?? '') ?: null,
                 'price' => $notNull($variables['PRODUCT_PRICE'] ?? null),
                 'productId' => $notNull($variables['PRODUCT_ID'] ?? null),
                 'availableProductTypes' => $variables['AVAILABLE_PRODUCT_TYPES'] ?? null,
@@ -152,6 +159,8 @@ final class FrontendManager
                 'language' => $variables['LANGUAGE'] ?? null,
                 'currency' => $variables['CURRENCY'] ?? null,
                 'shopEnvironment' => $variables['SHOP_ENVIRONMENT'] ?? null,
+                // Uncached endpoint with the per-visitor values, merged in by the widget script (session overlay).
+                'sessionUrl' => ApiService::getControllerUrl('widgetsession'),
             ];
 
             // Drops nulls and anything outside WIDGET_CONFIG_KEYS, so omitted options fall through to the SDK / CDN-profile defaults.
@@ -166,12 +175,7 @@ final class FrontendManager
                 return '';
             }
 
-            /* The data attributes feed views/js/front/widget-loader.js, which merges the per-visitor values (track ID,
-               logging token) from the uncached session endpoint into the config and then loads the widget script. */
-            return '<script type="application/json" id="' . ProductWidgetScriptHelper::CONFIG_ELEMENT_ID . '" ' .
-                'data-widget-script-url="' . htmlspecialchars(ConfigManager::getProductWidgetScriptUrl(), ENT_QUOTES, 'UTF-8') . '" ' .
-                'data-session-url="' . htmlspecialchars(ApiService::getControllerUrl('widgetsession'), ENT_QUOTES, 'UTF-8') . '">' .
-                $json . '</script>';
+            return '<script type="application/json" id="' . ProductWidgetScriptHelper::CONFIG_ELEMENT_ID . '">' . $json . '</script>';
         } catch (\Throwable $e) {
             self::processError('Widget config element', $e, null, null, null, '[ERROR]', OperationContext::WidgetRendering);
         }
@@ -180,12 +184,29 @@ final class FrontendManager
     }
 
     /**
-     * Display an admin notice about the available GitHub version.
+     * @return string|null The address when it is an https URL, null otherwise
+     */
+    public static function getSecureUrl($url): ?string
+    {
+        return is_string($url) && preg_match('#^https://[^\s"\'<>]+$#i', $url) ? $url : null;
+    }
+
+    /**
+     * Display an admin notice about the available release.
      *
      * @return string HTML content for update notice banner
      */
     public static function displayGithubVersionNotice(\Comfino $module): string
     {
+        /* Only staff who can manage the module see the notice (the dismissal is a settings-page action). */
+        try {
+            if (!\Module::getPermissionStatic((int) $module->id, 'configure')) {
+                return '';
+            }
+        } catch (\Throwable $e) {
+            return '';
+        }
+
         $dismissedVersion = \Configuration::get('COMFINO_UPDATE_NOTICE_DISMISSED');
 
         /* Read directly from UpdateManager (its own 24h-cached result) instead of a separate Configuration-backed
@@ -207,6 +228,8 @@ final class FrontendManager
         $updateInfo['description_html'] = !empty($updateInfo['description_html'])
             ? \Tools::purifyHTML($updateInfo['description_html'])
             : '';
+        // The release page link comes from the ComfinoPay API only, and only as a secure address.
+        $updateInfo['release_notes_url'] = self::getSecureUrl($updateInfo['release_notes_url'] ?? null);
 
         // Render the notice template.
         return TemplateManager::renderModuleView(
@@ -220,6 +243,36 @@ final class FrontendManager
                 // Settings page URL (carries the AdminModules token): the dismissal is an authenticated POST to it.
                 'dismiss_url' => \Context::getContext()->link->getAdminLink('AdminModules') .
                     '&configure=' . $module->name . '&tab_module=' . $module->tab . '&module_name=' . $module->name,
+            ]
+        );
+    }
+
+    /**
+     * Admin notice about shops whose order cancellations the request queue holds (rejected API key, or ComfinoPay not
+     * reachable). Not dismissable: it disappears once the waiting cancellations have been sent.
+     *
+     * @return string HTML content of the notice, empty when no shop is paused
+     */
+    public static function displayQueuePauseNotice(\Comfino $module): string
+    {
+        try {
+            $pausedShops = QueueDiagnostics::getPausedShops();
+        } catch (\Throwable $e) {
+            return '';
+        }
+
+        if ($pausedShops === []) {
+            return '';
+        }
+
+        return TemplateManager::renderModuleView(
+            'queue-pause-notice',
+            'admin',
+            [
+                'paused_shops' => $pausedShops,
+                'module_url' => \Context::getContext()->link->getAdminLink('AdminModules') .
+                    '&configure=' . $module->name . '&tab_module=' . $module->tab . '&module_name=' . $module->name .
+                    '&active_tab=plugin_diagnostics',
             ]
         );
     }

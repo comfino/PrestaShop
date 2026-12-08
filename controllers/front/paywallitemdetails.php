@@ -25,6 +25,8 @@
  */
 
 use Comfino\Api\ApiClient;
+use Comfino\Api\ApiHealth;
+use Comfino\Api\PaywallItemDetailsGuard;
 use Comfino\Api\Dto\Payment\LoanTypeEnum;
 use Comfino\Api\HttpErrorExceptionInterface;
 use Comfino\DebugLogger;
@@ -57,7 +59,8 @@ class ComfinoPaywallItemDetailsModuleFrontController extends ModuleFrontControll
         $loadProductCategories = (Tools::getValue('reqProdCat') === 'yes');
 
         try {
-            $shopCart = OrderManager::getShopCart($this->context->cart, $loanAmount, $loadProductCategories);
+            // No price modifier: the cart total already holds every fee, as on the checkout and in payment.php.
+            $shopCart = OrderManager::getShopCart($this->context->cart, 0, $loadProductCategories);
         } catch (\Throwable $e) {
             http_response_code(500);
 
@@ -79,6 +82,33 @@ class ComfinoPaywallItemDetailsModuleFrontController extends ModuleFrontControll
 
         if (empty($loanTypeSelected)) {
             // Financial product type not passed - return empty response.
+            exit($serializer->serialize(['listItemData' => '', 'productDetails' => '']));
+        }
+
+        $idCart = (int) $this->context->cart->id;
+        $cacheKey = PaywallItemDetailsGuard::getCacheKey(
+            $idCart,
+            $loanAmount,
+            $loanTypeSelected,
+            $loadProductCategories,
+            $shopCart->getAsArray()
+        );
+
+        if (($cachedDetails = PaywallItemDetailsGuard::getCached($cacheKey)) !== null) {
+            exit($serializer->serialize($cachedDetails));
+        }
+
+        if (PaywallItemDetailsGuard::isRateLimited($idCart)) {
+            http_response_code(429);
+            header('Retry-After: 60');
+
+            exit($serializer->serialize(['listItemData' => '', 'productDetails' => '']));
+        }
+
+        if (ApiHealth::isCircuitOpen()) {
+            http_response_code(503);
+            header('Retry-After: ' . ApiHealth::CIRCUIT_OPEN_SECONDS);
+
             exit($serializer->serialize(['listItemData' => '', 'productDetails' => '']));
         }
 
@@ -111,9 +141,14 @@ class ComfinoPaywallItemDetailsModuleFrontController extends ModuleFrontControll
             }
         }
 
-        exit($serializer->serialize([
+        $details = [
             'listItemData' => $paywallItemDetails->listItemData,
             'productDetails' => $paywallItemDetails->productDetails,
-        ]));
+        ];
+
+        ApiHealth::recordSuccess();
+        PaywallItemDetailsGuard::store($cacheKey, $details);
+
+        exit($serializer->serialize($details));
     }
 }

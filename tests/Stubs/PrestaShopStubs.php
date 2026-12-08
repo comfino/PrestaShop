@@ -58,6 +58,27 @@ if (!class_exists('Configuration', false)) {
         {
             return array_key_exists($key . '|' . (int) $idShopGroup . '|' . (int) $idShop, self::$values);
         }
+
+        public static function getGlobalValue($key, $idLang = null)
+        {
+            return self::$values["$key|0|0"] ?? false;
+        }
+
+        public static function updateGlobalValue($key, $values, $html = false): bool
+        {
+            return self::updateValue($key, $values, $html, 0, 0);
+        }
+
+        public static function deleteByName($key): bool
+        {
+            foreach (array_keys(self::$values) as $valueKey) {
+                if (strpos($valueKey, $key . '|') === 0) {
+                    unset(self::$values[$valueKey]);
+                }
+            }
+
+            return true;
+        }
     }
 }
 
@@ -68,6 +89,16 @@ if (!class_exists('Db', false)) {
         public static $queries = [];
         /** @var callable|null Maps the SQL passed to getValue() to its result; null makes every query return false. */
         public static $valueResolver;
+        /** @var string[] SQL passed to execute() and executeS(), in call order. */
+        public static $executed = [];
+        /** @var callable|null Maps the SQL passed to executeS() to its rows (false = failed query); null returns []. */
+        public static $rowsResolver;
+        /** @var bool Result of execute(). */
+        public static $executeResult = true;
+        /** @var int */
+        public static $affectedRows = 1;
+        /** @var int */
+        public static $insertId = 1;
 
         /** @var self|null */
         private static $instance;
@@ -88,6 +119,40 @@ if (!class_exists('Db', false)) {
         {
             return '8.0.0-test';
         }
+
+        public function execute($sql, $useCache = true): bool
+        {
+            self::$executed[] = $sql;
+
+            return self::$executeResult;
+        }
+
+        public function executeS($sql, $array = true, $useCache = true)
+        {
+            self::$executed[] = $sql;
+
+            return self::$rowsResolver !== null ? (self::$rowsResolver)($sql) : [];
+        }
+
+        public function Affected_Rows(): int
+        {
+            return self::$affectedRows;
+        }
+
+        public function Insert_ID(): int
+        {
+            return self::$insertId;
+        }
+
+        public function getMsgError(): string
+        {
+            return 'test error';
+        }
+
+        public function escape($string, $htmlOk = false, $bqSql = false): string
+        {
+            return addslashes((string) $string);
+        }
     }
 }
 
@@ -106,6 +171,10 @@ if (!class_exists('Shop', false)) {
         public static $contextShopId;
         /** @var int|null */
         public static $contextShopGroupId;
+        /** @var array<int, int> Shop group of each shop, by shop ID. */
+        public static $shopGroups = [];
+        /** @var array<int, string> Shop names by shop ID (getShops(), getShop()). */
+        public static $shops = [];
 
         public static function isFeatureActive(): bool
         {
@@ -125,6 +194,31 @@ if (!class_exists('Shop', false)) {
         public static function getContextShopGroupID($nullIfNoShop = false): ?int
         {
             return self::$contextShopGroupId;
+        }
+
+        public static function getGroupFromShop($shopId, $asId = true)
+        {
+            return self::$shopGroups[(int) $shopId] ?? false;
+        }
+
+        public static function getShops($active = true, $idShopGroup = null, $getAsListId = false): array
+        {
+            if ($getAsListId) {
+                return array_combine(array_keys(self::$shops), array_keys(self::$shops)) ?: [];
+            }
+
+            $shops = [];
+
+            foreach (self::$shops as $idShop => $name) {
+                $shops[$idShop] = ['id_shop' => $idShop, 'name' => $name];
+            }
+
+            return $shops;
+        }
+
+        public static function getShop($idShop)
+        {
+            return isset(self::$shops[(int) $idShop]) ? ['id_shop' => (int) $idShop, 'name' => self::$shops[(int) $idShop]] : false;
         }
 
         /**
@@ -212,6 +306,216 @@ if (!class_exists('Validate', false)) {
         public static function isLoadedObject($object): bool
         {
             return is_object($object) && !empty($object->id);
+        }
+    }
+}
+
+if (!class_exists('Cart', false)) {
+    class Cart
+    {
+        const BOTH = 3;
+        const ONLY_SHIPPING = 5;
+
+        public $id = 1;
+        public $id_carrier = 0;
+        public $id_address_delivery = 0;
+        public $id_address_invoice = 0;
+
+        /** @var float Order total with taxes (BOTH) */
+        public $orderTotal = 0.0;
+        /** @var float Shipping with taxes (ONLY_SHIPPING) */
+        public $shippingTotal = 0.0;
+
+        public function getOrderTotal($withTaxes = true, $type = self::BOTH)
+        {
+            return $type === self::ONLY_SHIPPING ? $this->shippingTotal : $this->orderTotal;
+        }
+
+        public function getProducts()
+        {
+            return [];
+        }
+
+        public function getAddressCollection()
+        {
+            return [];
+        }
+    }
+}
+
+if (!class_exists('Carrier', false)) {
+    class Carrier
+    {
+        public $id = 0;
+
+        public function __construct($id = null)
+        {
+            $this->id = (int) $id;
+        }
+
+        public static function getIdTaxRulesGroupByIdCarrier($idCarrier)
+        {
+            return 0;
+        }
+    }
+}
+
+if (!class_exists('Order', false)) {
+    class Order
+    {
+        /** @var self[] Orders available to `new Order($id)` by ID. */
+        public static $orders = [];
+        /** @var array[] [order ID, state ID] pairs applied through setCurrentState(), in call order. */
+        public static $stateChanges = [];
+
+        public $id = 0;
+        public $reference = '';
+        public $module = 'comfino';
+        public $id_currency = 1;
+        public $date_add = '2026-12-01 10:00:00';
+        public $total_paid = 0.0;
+        public $total_paid_tax_incl = 0.0;
+        public $total_shipping = 0.0;
+        public $total_shipping_tax_excl = 0.0;
+        public $total_shipping_tax_incl = 0.0;
+        public $carrier_tax_rate = 0.0;
+        /** @var float */
+        public $productsWithTaxes = 0.0;
+        /** @var float */
+        public $productsWithoutTaxes = 0.0;
+        /** @var array */
+        public $products = [];
+        /** @var int */
+        public $currentState = 0;
+        /** @var int[] States applied through setCurrentState() */
+        public $stateLog = [];
+        /** @var array[] id_order_state rows */
+        public $history = [];
+
+        public function __construct($id = null)
+        {
+            if ($id !== null && isset(self::$orders[(int) $id])) {
+                foreach (get_object_vars(self::$orders[(int) $id]) as $name => $value) {
+                    $this->$name = $value;
+                }
+            }
+        }
+
+        public function getCartProducts()
+        {
+            return $this->products;
+        }
+
+        public function getTotalProductsWithTaxes()
+        {
+            return $this->productsWithTaxes;
+        }
+
+        public function getTotalProductsWithoutTaxes()
+        {
+            return $this->productsWithoutTaxes;
+        }
+
+        public function getCurrentState()
+        {
+            return $this->currentState;
+        }
+
+        public function setCurrentState($state)
+        {
+            $this->currentState = (int) $state;
+            $this->stateLog[] = (int) $state;
+            self::$stateChanges[] = [(int) $this->id, (int) $state];
+            $this->history[] = ['id_order_state' => (int) $state];
+        }
+
+        public function getHistory($idLang)
+        {
+            return $this->history;
+        }
+    }
+}
+
+if (!function_exists('pSQL')) {
+    function pSQL($string, $htmlOk = false)
+    {
+        return addslashes((string) $string);
+    }
+}
+
+if (!class_exists('Tools', false)) {
+    class Tools
+    {
+        public static function strtoupper($string)
+        {
+            return mb_strtoupper((string) $string, 'UTF-8');
+        }
+
+        public static function getShopDomain($http = false, $entities = false)
+        {
+            return 'shop.test';
+        }
+    }
+}
+
+if (!class_exists('Currency', false)) {
+    class Currency
+    {
+        public $id = 0;
+        public $iso_code = 'PLN';
+
+        public function __construct($id = null)
+        {
+            $this->id = (int) $id;
+        }
+    }
+}
+
+if (!class_exists('OrderState', false)) {
+    class OrderState
+    {
+        public $id = 0;
+        public $name = 'Test status';
+
+        public function __construct($id = null, $idLang = null)
+        {
+            $this->id = (int) $id;
+        }
+    }
+}
+
+if (!class_exists('Message', false)) {
+    class Message
+    {
+        /** @var array[] Messages added through add(), in call order. */
+        public static $added = [];
+
+        public $message = '';
+        public $id_cart = 0;
+        public $id_customer = 0;
+        public $id_order = 0;
+        public $private = 0;
+
+        public function add()
+        {
+            self::$added[] = get_object_vars($this);
+
+            return true;
+        }
+    }
+}
+
+if (!class_exists('PrestaShopLogger', false)) {
+    class PrestaShopLogger
+    {
+        /** @var array[] Entries added through addLog(), in call order. */
+        public static $entries = [];
+
+        public static function addLog($message, $severity = 1, $errorCode = null, $objectType = null, $objectId = null, $allowDuplicate = false)
+        {
+            self::$entries[] = ['message' => $message, 'severity' => $severity, 'objectType' => $objectType];
+
+            return true;
         }
     }
 }

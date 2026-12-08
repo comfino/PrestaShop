@@ -25,6 +25,7 @@
  */
 
 use Comfino\Configuration\ConfigManager;
+use Comfino\Sdk\SdkAvailability;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -32,7 +33,11 @@ if (!defined('_PS_VERSION_')) {
 
 /**
  * GET comfino/widgetsession: the per-visitor values of the product widget (track ID, logging token), which must not be
- * embedded in full-page-cached product pages. Never cached.
+ * embedded in full-page-cached product pages. With a productId parameter it also returns the visitor-variant product
+ * values (price for the visitor's group and currency, cart details, available financial products), read for that
+ * product, never from the page context. Never cached.
+ *
+ * trackId and loggingToken keep their 4.4 format, so the 4.4 widget loader works against this endpoint.
  */
 class ComfinoWidgetSessionModuleFrontController extends ModuleFrontController
 {
@@ -48,8 +53,37 @@ class ComfinoWidgetSessionModuleFrontController extends ModuleFrontController
         $values = [];
 
         if ($this->module instanceof Comfino && $this->module->active && ConfigManager::isWidgetEnabled()) {
+            $values = ConfigManager::getWidgetSessionValues();
+
+            try {
+                $values += ConfigManager::getWidgetCartSessionValues();
+            } catch (\Throwable $e) {
+                // The overlay is optional: the widget keeps the values of the page.
+            }
+
+            try {
+                $values += ConfigManager::getWidgetFlagSessionValues();
+            } catch (\Throwable $e) {
+                // The overlay is optional: the widget shows no promotion line.
+            }
+
+            $productId = (int) Tools::getValue('productId', Tools::getValue('product_id', 0));
+
+            if ($productId > 0) {
+                try {
+                    $values += ConfigManager::getWidgetProductSessionValues($productId);
+                } catch (\Throwable $e) {
+                    // The overlay is optional: the widget keeps the values of the page.
+                }
+            }
+
+            // Shoppers cannot load the ComfinoPay CDN (the product page itself may come from a full-page cache).
+            if (SdkAvailability::isUnavailable()) {
+                $values['sdkUnavailable'] = true;
+            }
+
             $values = array_filter(
-                ConfigManager::getWidgetSessionValues(),
+                $values,
                 static function ($value) {
                     return $value !== null;
                 }

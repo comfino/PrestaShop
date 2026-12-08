@@ -26,6 +26,7 @@
 
 use Comfino\Api\ApiService;
 use Comfino\ErrorLogger;
+use Comfino\Queue\QueueBootstrap;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -39,6 +40,14 @@ class ComfinoTransactionStatusModuleFrontController extends ModuleFrontControlle
 
         parent::postProcess();
 
-        exit(ApiService::processRequest('transactionStatus'));
+        $responseBody = ApiService::processRequest('transactionStatus');
+
+        /* Queued cancellations are sent after the status response has reached ComfinoPay, never before: a drain
+           failure must not change that response, and the order row the notification is about may still be locked. */
+        if (QueueBootstrap::respondThenDrain($responseBody)) {
+            exit;
+        }
+
+        exit($responseBody);
     }
 }

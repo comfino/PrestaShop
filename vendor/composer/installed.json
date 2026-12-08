@@ -337,12 +337,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:comfino/shop-plugins-shared.git",
-                "reference": "48d5cd211670711c03b8170a0e7a76de824345d0"
+                "reference": "c69fbe92af191ffea1c40dbb961a0bce4c760fac"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/comfino/shop-plugins-shared/zipball/48d5cd211670711c03b8170a0e7a76de824345d0",
-                "reference": "48d5cd211670711c03b8170a0e7a76de824345d0",
+                "url": "https://api.github.com/repos/comfino/shop-plugins-shared/zipball/c69fbe92af191ffea1c40dbb961a0bce4c760fac",
+                "reference": "c69fbe92af191ffea1c40dbb961a0bce4c760fac",
                 "shasum": ""
             },
             "require": {
@@ -365,7 +365,7 @@
                 "phpspec/prophecy-phpunit": "^1.1",
                 "phpunit/phpunit": "^5.7"
             },
-            "time": "2026-11-12T15:21:47+00:00",
+            "time": "2026-12-02T13:08:00+00:00",
             "default-branch": true,
             "type": "library",
             "installation-source": "source",

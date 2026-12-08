@@ -40,13 +40,30 @@ if (!defined('_PS_VERSION_')) {
 /**
  * The financing product (type and term) a shopper picked in the paywall, kept in a cart-scoped cookie as a fallback
  * for checkouts that do not post the hidden loan inputs, and validated the same way wherever it comes from.
+ *
+ * A selection is also checked against the offers for the current cart amount: a type that is not offered is replaced
+ * like a missing selection, and a term that is not offered by the closest offered term. An order is never refused
+ * because of the selection (custom templates and one-page checkouts can lose it on the way); every replacement is
+ * recorded on the order, and the shopper still sees and confirms the real offer on the ComfinoPay application pages.
  */
 final class LoanSelection
 {
     public const COOKIE_KEY = 'comfino_loan_selection';
     public const MAX_TERM = 120;
-    public const CODE_RECOVERED = 'LOAN_SELECTION_NOT_POSTED_RECOVERED';
-    public const CODE_DEFAULTED = 'LOAN_SELECTION_NOT_POSTED_DEFAULTED';
+    /* Report codes are stored with at most 20 characters: longer ones are cut and can no longer be told apart. */
+    public const CODE_RECOVERED = 'LOAN_SEL_RECOVERED';
+    public const CODE_DEFAULTED = 'LOAN_SEL_DEFAULTED';
+    public const CODE_SDK_UNAVAILABLE = 'LOAN_SEL_SDK_UNAVAIL';
+
+    /* Why a selection was replaced, for the order message. */
+    public const REASON_TERM_NOT_OFFERED = 'term_not_offered';
+    public const REASON_TYPE_NOT_OFFERED = 'type_not_offered';
+    public const REASON_RECOVERED = 'recovered';
+    public const REASON_DEFAULTED = 'defaulted';
+    public const REASON_SDK_UNAVAILABLE = 'sdk_unavailable';
+
+    /** Offers for one amount are reused this long, so a retried order does not ask the API again. */
+    public const OFFERS_CACHE_TTL = 300;
 
     private const REPORT_INTERVAL = 86400;
     private const STATE_TTL = 2592000;
@@ -102,16 +119,31 @@ final class LoanSelection
         return null;
     }
 
-    public static function store(\Cookie $cookie, int $cartId, string $loanType, int $loanTerm): void
+    /**
+     * Cart total in grosze, computed the same way wherever a selection is stored or read back.
+     */
+    public static function getCartTotal(\Cart $cart): int
     {
-        $cookie->{self::COOKIE_KEY} = json_encode(['cart' => $cartId, 'type' => $loanType, 'term' => $loanTerm]);
+        return (int) round(round($cart->getOrderTotal(), 2) * 100);
+    }
+
+    /**
+     * @param int $cartTotal Server cart total in grosze at the time of the selection, never a value from the request
+     */
+    public static function store(\Cookie $cookie, int $cartId, string $loanType, int $loanTerm, int $cartTotal): void
+    {
+        $cookie->{self::COOKIE_KEY} = json_encode(['cart' => $cartId, 'total' => $cartTotal, 'type' => $loanType, 'term' => $loanTerm]);
         $cookie->write();
     }
 
     /**
-     * @return array{0: string, 1: int}|null Raw [type, term] stored for this cart, not yet validated.
+     * A choice made for another cart total is not returned: it was an offer for a different amount.
+     *
+     * @param int $cartTotal Current server cart total in grosze
+     *
+     * @return array{0: string, 1: int}|null Raw [type, term] stored for this cart and total, not yet validated.
      */
-    public static function load(\Cookie $cookie, int $cartId): ?array
+    public static function load(\Cookie $cookie, int $cartId, int $cartTotal): ?array
     {
         $stored = isset($cookie->{self::COOKIE_KEY}) ? json_decode((string) $cookie->{self::COOKIE_KEY}, true) : null;
 
@@ -119,7 +151,210 @@ final class LoanSelection
             return null;
         }
 
+        if (!isset($stored['total']) || (int) $stored['total'] !== $cartTotal) {
+            return null;
+        }
+
         return [(string) ($stored['type'] ?? ''), (int) ($stored['term'] ?? 0)];
+    }
+
+    /**
+     * Reduces the financial products returned for an amount to what the selection check needs, in the API's order.
+     *
+     * @param object[] $financialProducts Offers as returned by the financial products endpoint
+     *
+     * @return array<int, array{type: string, loanTerm: int, terms: int[]}> Terms ascending, without duplicates
+     */
+    public static function normalizeOffers(array $financialProducts): array
+    {
+        $offers = [];
+
+        foreach ($financialProducts as $financialProduct) {
+            if (!is_object($financialProduct) || !isset($financialProduct->type)) {
+                continue;
+            }
+
+            $terms = [(int) ($financialProduct->loanTerm ?? 0)];
+
+            foreach (is_array($financialProduct->loanParameters ?? null) ? $financialProduct->loanParameters : [] as $parameters) {
+                if (is_object($parameters) && isset($parameters->loanTerm)) {
+                    $terms[] = (int) $parameters->loanTerm;
+                }
+            }
+
+            $terms = array_values(array_unique(array_filter(
+                $terms,
+                static function (int $term): bool { return $term > 0; }
+            )));
+
+            sort($terms);
+
+            $offers[] = [
+                'type' => (string) $financialProduct->type,
+                'loanTerm' => (int) ($financialProduct->loanTerm ?? 0),
+                'terms' => $terms,
+            ];
+        }
+
+        return $offers;
+    }
+
+    /**
+     * Cache key of the offers for one amount, product type filter and term limits.
+     *
+     * @param string[]|null $allowedProductTypes
+     * @param mixed $termLimits Term limits sent with the query
+     */
+    public static function getOffersCacheKey(int $amount, ?array $allowedProductTypes, $termLimits): string
+    {
+        return 'loan_selection_offers.' . md5(json_encode([$amount, $allowedProductTypes, $termLimits]));
+    }
+
+    /**
+     * Checks a selection against the offers for the current amount.
+     *
+     * @param array{0: string, 1: int} $selection Validated [type, term]
+     * @param array<int, array{type: string, loanTerm: int, terms: int[]}> $offers From normalizeOffers()
+     *
+     * @return array{0: string, 1: int}|null The selection, the same type with its closest offered term (the shorter one
+     *                                       on a tie), or null when the type is not offered
+     */
+    public static function matchOffer(array $selection, array $offers): ?array
+    {
+        [$loanType, $loanTerm] = $selection;
+        $offeredTerms = null;
+
+        foreach ($offers as $offer) {
+            if ($offer['type'] === $loanType) {
+                $offeredTerms = array_merge($offeredTerms ?? [], $offer['terms']);
+            }
+        }
+
+        if ($offeredTerms === null) {
+            return null;
+        }
+
+        if ($offeredTerms === [] || in_array($loanTerm, $offeredTerms, true)) {
+            return $selection;
+        }
+
+        $offeredTerms = array_values(array_unique($offeredTerms));
+
+        sort($offeredTerms);
+
+        $closestTerm = $offeredTerms[0];
+
+        foreach ($offeredTerms as $offeredTerm) {
+            // Ascending, so on equal distance the shorter term found first is kept.
+            if (abs($offeredTerm - $loanTerm) < abs($closestTerm - $loanTerm)) {
+                $closestTerm = $offeredTerm;
+            }
+        }
+
+        return [$loanType, $closestTerm];
+    }
+
+    /**
+     * Checks a validated selection against the offers. Without offers (API unavailable or nothing offered) the selection
+     * is kept as it is: the check never adds a refusal of its own.
+     *
+     * @param array{0: string, 1: int} $selection
+     * @param array<int, array{type: string, loanTerm: int, terms: int[]}>|null $offers From normalizeOffers()
+     *
+     * @return array{0: array{0: string, 1: int}|null, 1: string|null} [selection to use, or null when its type is not
+     *                                                                 offered; replacement reason or null]
+     */
+    public static function checkAgainstOffers(array $selection, ?array $offers): array
+    {
+        if (empty($offers)) {
+            return [$selection, null];
+        }
+
+        $matched = self::matchOffer($selection, $offers);
+
+        if ($matched === null) {
+            return [null, self::REASON_TYPE_NOT_OFFERED];
+        }
+
+        return [$matched, $matched[1] !== $selection[1] ? self::REASON_TERM_NOT_OFFERED : null];
+    }
+
+    /**
+     * Decides the financing offer of an order: the posted selection, else the stored choice for the same cart total,
+     * else the default offer, each checked against the offers for the cart amount.
+     *
+     * @param array{0: string, 1: int}|null $posted Validated selection posted with the order
+     * @param array{0: string, 1: int}|null $stored Validated choice stored for this cart and total
+     * @param array<int, array{type: string, loanTerm: int, terms: int[]}>|null $offers From normalizeOffers(), null
+     *                                                                                  when the API could not be asked
+     *
+     * @return array{selection: array{0: string, 1: int}|null, requested: array{0: string, 1: int}|null, reason: string|null, source: string}
+     *         Source is "posted", "stored" or "default"; selection is null only when no default offer exists either
+     */
+    public static function resolve(?array $posted, ?array $stored, ?array $offers): array
+    {
+        if ($posted !== null) {
+            [$selection, $reason] = self::checkAgainstOffers($posted, $offers);
+
+            if ($selection !== null) {
+                return ['selection' => $selection, 'requested' => $posted, 'reason' => $reason, 'source' => 'posted'];
+            }
+        }
+
+        if ($stored !== null) {
+            [$selection, $reason] = self::checkAgainstOffers($stored, $offers);
+
+            if ($selection !== null) {
+                return [
+                    'selection' => $selection,
+                    'requested' => $posted ?? $stored,
+                    'reason' => $posted !== null ? self::REASON_TYPE_NOT_OFFERED : ($reason ?? self::REASON_RECOVERED),
+                    'source' => 'stored',
+                ];
+            }
+        }
+
+        $defaultProduct = self::selectDefaultProduct(array_map(
+            static function (array $offer) {
+                return (object) $offer;
+            },
+            $offers ?? []
+        ));
+
+        return [
+            'selection' => $defaultProduct !== null ? [(string) $defaultProduct->type, (int) $defaultProduct->loanTerm] : null,
+            'requested' => $posted,
+            'reason' => $posted !== null ? self::REASON_TYPE_NOT_OFFERED : self::REASON_DEFAULTED,
+            'source' => 'default',
+        ];
+    }
+
+    /**
+     * Private order message recording that the financing offer sent to ComfinoPay is not the one the shopper's checkout
+     * submitted, and why.
+     *
+     * @param array{0: string, 1: int}|null $requested What the checkout submitted (null when nothing usable arrived)
+     * @param array{0: string, 1: int} $used What was sent to ComfinoPay
+     * @param string $reason One of the REASON_* constants
+     * @param callable $translate Translator of the English texts (Main::translate in the module)
+     */
+    public static function getSubstitutionMessage(?array $requested, array $used, string $reason, callable $translate): string
+    {
+        $offerText = $translate('%s, %d months');
+        $reasons = [
+            self::REASON_TERM_NOT_OFFERED => 'The selected term is not offered for the order amount, so the closest offered term was used.',
+            self::REASON_TYPE_NOT_OFFERED => 'The selected financing type is not offered for the order amount, so another offer was used.',
+            self::REASON_RECOVERED => 'The selection did not arrive with the order, so the earlier choice of the shopper was used.',
+            self::REASON_DEFAULTED => 'No usable selection arrived with the order, so the default financing offer was used.',
+            self::REASON_SDK_UNAVAILABLE => 'The ComfinoPay payment window could not be loaded for the shopper, so the default financing offer was used. The shopper chooses the offer on the ComfinoPay pages.',
+        ];
+
+        return sprintf(
+            $translate('ComfinoPay: the financing offer was changed before the order was sent. Selected: %s. Used: %s. %s'),
+            $requested !== null ? sprintf($offerText, $requested[0], $requested[1]) : $translate('none'),
+            sprintf($offerText, $used[0], $used[1]),
+            $translate($reasons[$reason] ?? $reasons[self::REASON_DEFAULTED])
+        );
     }
 
     /**
@@ -188,12 +423,14 @@ final class LoanSelection
                     'Orders submitted without the selected financing offer: %d since %s (missing in the latest: %s), '
                     . 'checkout %s, %s.',
                     $summary['count'],
-                    gmdate('Y-m-d H:i:s', $summary['since']) . ' UTC',
+                    // No colons: the report redaction reads a hh:mm:ss time as an IPv6 address.
+                    gmdate('Y-m-d\\TH.i.s', $summary['since']) . 'Z',
                     implode(', ', $missingFields),
                     $checkoutKind,
-                    $code === self::CODE_RECOVERED
-                        ? 'selection recovered from the stored choice'
-                        : 'safe default financing offer used'
+                    [
+                        self::CODE_RECOVERED => 'selection recovered from the stored choice',
+                        self::CODE_SDK_UNAVAILABLE => 'payment window not loaded, safe default financing offer used',
+                    ][$code] ?? 'safe default financing offer used'
                 )
             );
         } catch (\Throwable $e) {

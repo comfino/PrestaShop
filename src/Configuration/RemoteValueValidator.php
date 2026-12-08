@@ -42,6 +42,13 @@ final class RemoteValueValidator
     public const MAX_TRANSFER_TIMEOUT = 30;
     public const MAX_CONNECT_ATTEMPTS = 3;
 
+    /** Problems reported by getShopCssUrlProblem(). */
+    public const CSS_URL_INVALID = 'invalid';
+    public const CSS_URL_NOT_ABSOLUTE = 'not_absolute';
+    public const CSS_URL_NOT_HTTPS = 'not_https';
+    public const CSS_URL_FOREIGN_HOST = 'foreign_host';
+
+    private const PRODUCT_TYPE_PATTERN = '/^[A-Z][A-Z0-9_]{0,63}$/';
     private const SHOP_STATUS_PATTERN = '/^(PS_OS_|COMFINO_)[A-Z0-9_]{1,64}$/';
 
     /**
@@ -124,6 +131,48 @@ final class RemoteValueValidator
     }
 
     /**
+     * Checks a custom CSS URL entered in the back office: an absolute https URL whose host is one of the shop's own hosts
+     * (shop domain, SSL domain, media servers). The host is compared whole, so a foreign host that merely contains the
+     * shop domain (https://evil.example/myshop.pl.css, https://myshop.pl.evil.example/) is refused.
+     *
+     * @param string[] $allowedHosts Hosts the stylesheet may come from, with or without a port
+     * @param bool $allowHttp Also accept http (local development only)
+     *
+     * @return string|null One of the CSS_URL_* problems, or null when the URL is accepted (an empty URL is)
+     */
+    public static function getShopCssUrlProblem(string $url, array $allowedHosts, bool $allowHttp = false): ?string
+    {
+        $url = trim($url);
+
+        if ($url === '') {
+            return null;
+        }
+
+        if (preg_match('/[\x00-\x20"\'<>\\\\]/', $url) === 1) {
+            return self::CSS_URL_INVALID;
+        }
+
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        $host = self::normalizeHost((string) parse_url($url, PHP_URL_HOST));
+
+        if ($scheme === '' || $host === '' || strpos($url, '//') === false) {
+            return self::CSS_URL_NOT_ABSOLUTE;
+        }
+
+        if ($scheme !== 'https' && !($allowHttp && $scheme === 'http')) {
+            return self::CSS_URL_NOT_HTTPS;
+        }
+
+        foreach ($allowedHosts as $allowedHost) {
+            if ($host === self::normalizeHost((string) parse_url('//' . trim((string) $allowedHost), PHP_URL_HOST))) {
+                return null;
+            }
+        }
+
+        return self::CSS_URL_FOREIGN_HOST;
+    }
+
+    /**
      * Sanitizes option values about to be persisted. Values are in their storage form (arrays imploded, JSON encoded,
      * as ConfigurationManager::persist() hands them over), so the checks are applied on the decoded value.
      *
@@ -164,6 +213,18 @@ final class RemoteValueValidator
 
                     break;
 
+                case 'COMFINO_CHECKOUT_PRODUCT_TYPES':
+                case 'COMFINO_CHECKOUT_PRODUCT_TYPES_ORDER':
+                    // Financial product type codes only.
+                    $list = is_string($value) ? array_filter(array_map('trim', explode(',', $value)), 'strlen') : $value;
+                    $filtered = is_array($list) ? array_values(array_unique(array_filter($list, static function ($code): bool {
+                        return is_string($code) && preg_match(self::PRODUCT_TYPE_PATTERN, $code) === 1;
+                    }))) : [];
+
+                    $options[$name] = is_string($value) ? implode(',', $filtered) : $filtered;
+
+                    break;
+
                 case 'COMFINO_PAYWALL_CUSTOM_CSS_URL':
                 case 'COMFINO_WIDGET_CUSTOM_BANNER_CSS_URL':
                 case 'COMFINO_WIDGET_CUSTOM_CALCULATOR_CSS_URL':
@@ -176,5 +237,10 @@ final class RemoteValueValidator
         }
 
         return $options;
+    }
+
+    private static function normalizeHost(string $host): string
+    {
+        return strtolower(rtrim($host, '.'));
     }
 }

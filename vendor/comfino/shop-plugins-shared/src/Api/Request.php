@@ -11,18 +11,33 @@ use ComfinoExternal\Psr\Http\Message\StreamFactoryInterface;
 
 abstract class Request
 {
+    /**
+     * @var SerializerInterface
+     */
     protected $serializer;
-    
+    /**
+     * @var string
+     */
     protected $method;
-    
+    /**
+     * @var string
+     */
     protected $apiEndpointPath;
-    
+    /**
+     * @var string[]|null
+     */
     protected $requestHeaders;
-    
+    /**
+     * @var string[]|null
+     */
     protected $requestParams;
-    
+    /**
+     * @var string|null
+     */
     protected $requestUri;
-    
+    /**
+     * @var string|null
+     */
     protected $requestBody;
 
     /**
@@ -100,6 +115,14 @@ abstract class Request
     public function __toString(): string
     {
         return ($serializedBody = $this->serializeRequestBody()) !== null ? $serializedBody : '';
+    }
+
+    /**
+     * @param int $statusCode
+     */
+    public function isIdempotentFailure($statusCode): bool
+    {
+        return false;
     }
 
     /**
@@ -185,12 +208,4 @@ abstract class Request
      * @return array|null
      */
     abstract protected function prepareRequestBody(): ?array;
-
-    /**
-     * @param int $statusCode
-     */
-    public function isIdempotentFailure($statusCode): bool
-    {
-        return false;
-    }
 }

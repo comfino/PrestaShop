@@ -34,6 +34,7 @@ use Comfino\DebugLogger;
 use Comfino\ErrorLogger;
 use Comfino\Extended\Api\Dto\Plugin\OperationContext;
 use Comfino\Main;
+use Comfino\Queue\QueueBootstrap;
 use Comfino\View\FrontendManager;
 
 if (!defined('_PS_VERSION_')) {
@@ -369,7 +370,10 @@ final class ShopStatusManager
 
             $orderStatusIds = self::getCustomOrderStatusIds();
 
-            if (!($statusesUsed = self::comfinoOrderStatusesUsed($orderStatusIds))) {
+            if ($orderStatusIds === []) {
+                // Nothing to remove (the status options are already gone): an empty list would build "IN ()".
+                $statusesUsed = false;
+            } elseif (!($statusesUsed = self::comfinoOrderStatusesUsed($orderStatusIds))) {
                 // Completely remove statuses only when never used to avoid database inconsistency and corruption.
                 if (self::deleteComfinoOrderStatuses($orderStatusIds)) {
                     $resultStats['statuses_removed'] = $db->Affected_Rows();
@@ -584,6 +588,21 @@ final class ShopStatusManager
                     $orderId = (string) $order->id;
                 }
 
+                /* One short attempt now; a failure a later attempt can fix is queued and sent by the next drain. The
+                   cancellation is bound to the shop that owns the order, not to the current context. */
+                $submitResult = QueueBootstrap::submitCancellation($orderId, (int) $order->id, (int) $order->id_shop);
+
+                if ($submitResult !== null) {
+                    DebugLogger::logEvent(
+                        '[ORDER_STATUS_UPDATE]',
+                        'Order cancellation handed to the request queue.',
+                        ['orderId' => (int) $order->id, 'result' => $submitResult]
+                    );
+
+                    return;
+                }
+
+                // Queue off or unusable: send it directly, as before the queue.
                 try {
                     // Send notification about canceled order paid by ComfinoPay.
                     ApiClient::getInstance()->cancelOrder($orderId);
@@ -595,6 +614,14 @@ final class ShopStatusManager
                 }
             }
         }
+    }
+
+    /**
+     * Name a status had before the ComfinoPay rebrand ("(ComfinoPay)" suffix was "(Comfino)").
+     */
+    public static function getLegacyStatusName(string $statusName): string
+    {
+        return str_replace('(ComfinoPay)', '(Comfino)', $statusName);
     }
 
     /**
@@ -643,14 +670,6 @@ final class ShopStatusManager
         }
 
         return $previousOrderStatuses;
-    }
-
-    /**
-     * Name a status had before the ComfinoPay rebrand ("(ComfinoPay)" suffix was "(Comfino)").
-     */
-    public static function getLegacyStatusName(string $statusName): string
-    {
-        return str_replace('(ComfinoPay)', '(Comfino)', $statusName);
     }
 
     /**

@@ -47,28 +47,6 @@ class ErrorLoggingTokenRefreshTest extends TestCase
     /** @var ClaimErrorLoggingTokenResponse|\Throwable|null */
     public static $claimResult;
 
-    protected function setUp()
-    {
-        parent::setUp();
-
-        TestState::reset();
-        CacheManager::init('');
-        self::$claims = 0;
-        self::$claimResult = null;
-
-        \Configuration::updateValue('COMFINO_API_KEY', 'TEST_API_KEY_0123456789');
-        $this->setApiClient(new StubClaimTokenClient());
-    }
-
-    protected function tearDown()
-    {
-        $this->setApiClient((new ApiClientFactory())->createClient('TEST_API_KEY', 'test'));
-        CacheManager::init('');
-        TestState::reset();
-
-        parent::tearDown();
-    }
-
     public function testNoApiKeyMakesNoClaim()
     {
         \Configuration::updateValue('COMFINO_API_KEY', '');
@@ -135,6 +113,28 @@ class ErrorLoggingTokenRefreshTest extends TestCase
         $this->assertSame(1, self::$claims);
         $this->assertSame('short-token', ConfigManager::getErrorLoggingAccessToken());
         $this->assertNotNull(CacheManager::get(self::COOLDOWN_KEY));
+    }
+
+    protected function setUp()
+    {
+        parent::setUp();
+
+        TestState::reset();
+        CacheManager::init('');
+        self::$claims = 0;
+        self::$claimResult = null;
+
+        \Configuration::updateValue('COMFINO_API_KEY', 'TEST_API_KEY_0123456789');
+        $this->setApiClient(new StubClaimTokenClient());
+    }
+
+    protected function tearDown()
+    {
+        $this->setApiClient((new ApiClientFactory())->createClient('TEST_API_KEY', 'test'));
+        CacheManager::init('');
+        TestState::reset();
+
+        parent::tearDown();
     }
 
     /**

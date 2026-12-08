@@ -56,6 +56,10 @@
 <input id="comfino-loan-type" name="comfino_loan_type" type="hidden" value="" />
 <input id="comfino-loan-term" name="comfino_loan_term" type="hidden" value="" />
 <input id="comfino-promo-code" name="comfino_promo_code" type="hidden" value="" />
+{* Set to 1 by comfino-emergency.js when the payment window cannot be loaded: the order then gets the default offer. *}
+<input id="comfino-sdk-unavailable" name="comfino_sdk_unavailable" type="hidden" value="" />
+{* Shown only in emergency mode (comfino-emergency.css). *}
+<p class="comfino-emergency-note">{l s="The financing offer will be chosen after you go to the ComfinoPay website." mod="comfino"}</p>
 {* ComfinoPay web frontend SDK renders paywall iframe here. *}
 <div id="comfino-paywall-container"></div>
 
@@ -69,5 +73,6 @@
 </form>
 {/if}
 
+<script type="application/json" id="comfino-emergency-config">{$comfino_emergency_config_json nofilter}</script>
 <script type="application/json" id="comfino-checkout-config">{$comfino_settings_json nofilter}</script>
-<script data-cfasync="false" src="{$checkout_script_url|escape:'htmlall':'UTF-8'}" data-comfino-checkout="1" crossorigin="anonymous"{if isset($script_nonce) && $script_nonce !== ''} nonce="{$script_nonce|escape:'javascript'}"{/if}></script>
+<script async data-cfasync="false" src="{$checkout_script_url|escape:'htmlall':'UTF-8'}" data-comfino-checkout="1" crossorigin="anonymous"{if isset($script_nonce) && $script_nonce !== ''} nonce="{$script_nonce|escape:'javascript'}"{/if}></script>

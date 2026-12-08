@@ -79,7 +79,14 @@ class ComfinoSelectionModuleFrontController extends ModuleFrontController
             exit(json_encode(['success' => false]));
         }
 
-        LoanSelection::store($this->context->cookie, (int) $cart->id, $selection[0], $selection[1]);
+        // The total comes from the session cart, never from the request: a choice is kept only for this amount.
+        LoanSelection::store(
+            $this->context->cookie,
+            (int) $cart->id,
+            $selection[0],
+            $selection[1],
+            LoanSelection::getCartTotal($cart)
+        );
 
         exit(json_encode(['success' => true]));
     }

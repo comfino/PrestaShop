@@ -43,6 +43,9 @@ final class ConfigurationManager
 
     public const OPT_SERIALIZE_ARRAYS = 1 << 0;
 
+    /**
+     * @var array<string, self>
+     */
     private static $instances = [];
     /**
      * @var mixed[]|null
@@ -79,26 +82,6 @@ final class ConfigurationManager
         }
 
         return self::$instances[$scope];
-    }
-
-    /**
-     * @param int $options
-     * @param int[] $availConfigOptions
-     * @param string[] $accessibleConfigOptions
-     */
-    private function __construct(
-        array $availConfigOptions,
-        array $accessibleConfigOptions,
-        int $options,
-        StorageAdapterInterface $storageAdapter,
-        SerializerInterface $serializer
-    ) {
-        $this->availConfigOptions = $availConfigOptions;
-        $this->accessibleConfigOptions = $accessibleConfigOptions;
-        $this->options = $options;
-        $this->storageAdapter = $storageAdapter;
-        $this->serializer = $serializer;
-        $this->modified = array_combine(array_keys($availConfigOptions), array_fill(0, count($availConfigOptions), false));
     }
 
     public function __destruct()
@@ -193,6 +176,26 @@ final class ConfigurationManager
 
             $this->modified = array_merge($this->modified, array_combine(array_keys($optionsToSave), array_fill(0, count($optionsToSave), false)));
         }
+    }
+
+    /**
+     * @param int $options
+     * @param int[] $availConfigOptions
+     * @param string[] $accessibleConfigOptions
+     */
+    private function __construct(
+        array $availConfigOptions,
+        array $accessibleConfigOptions,
+        int $options,
+        StorageAdapterInterface $storageAdapter,
+        SerializerInterface $serializer
+    ) {
+        $this->availConfigOptions = $availConfigOptions;
+        $this->accessibleConfigOptions = $accessibleConfigOptions;
+        $this->options = $options;
+        $this->storageAdapter = $storageAdapter;
+        $this->serializer = $serializer;
+        $this->modified = array_combine(array_keys($availConfigOptions), array_fill(0, count($availConfigOptions), false));
     }
 
     private function &getConfiguration(): array

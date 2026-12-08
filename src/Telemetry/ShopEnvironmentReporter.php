@@ -27,10 +27,13 @@
 namespace Comfino\Telemetry;
 
 use Comfino\Api\ApiClient;
+use Comfino\Api\ClockOffset;
 use Comfino\DebugLogger;
 use Comfino\Frontend\PrestaShopShopEnvironmentBuilder;
 use Comfino\Frontend\ThemeFamilyRules;
+use Comfino\Main;
 use Comfino\Platform\PrestaShopPlatformInfo;
+use Comfino\Update\InstallManifest;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -137,11 +140,54 @@ final class ShopEnvironmentReporter
         $opcModules = self::detectOpcModules();
         $cacheModules = self::detectCacheModules();
 
+        return array_merge(
+            [
+                'opc_modules_count' => count($opcModules),
+                'opc_modules_names' => self::formatDetectedModules($opcModules),
+                'cache_modules_count' => count($cacheModules),
+                'cache_modules_names' => self::formatDetectedModules($cacheModules),
+            ],
+            self::buildFileConsistencyMeta(),
+            self::buildClockOffsetMeta()
+        );
+    }
+
+    /**
+     * Offset of the shop clock against ComfinoPay's from the last measurement (taken on the Plugin diagnostics tab),
+     * in seconds; positive when the shop clock is ahead. No request is made here.
+     *
+     * @return array<string, int>
+     */
+    private static function buildClockOffsetMeta(): array
+    {
+        try {
+            $measurement = ClockOffset::get();
+        } catch (\Throwable $e) {
+            return [];
+        }
+
+        return $measurement !== null ? ['clock_offset_s' => $measurement['offset']] : [];
+    }
+
+    /**
+     * Whether the module files match the package manifest: tells a real installation of this version from a newer
+     * comfino.php copied over older files. Counts and flags only, no paths.
+     *
+     * @return array<string, bool|int>
+     */
+    private static function buildFileConsistencyMeta(): array
+    {
+        try {
+            $check = InstallManifest::check(Main::getModuleDir(), COMFINO_VERSION);
+        } catch (\Throwable $e) {
+            return [];
+        }
+
+        // Without a manifest of this version nothing was compared: files_consistent is then true.
         return [
-            'opc_modules_count' => count($opcModules),
-            'opc_modules_names' => self::formatDetectedModules($opcModules),
-            'cache_modules_count' => count($cacheModules),
-            'cache_modules_names' => self::formatDetectedModules($cacheModules),
+            'files_manifest_available' => $check['available'],
+            'files_consistent' => $check['consistent'],
+            'files_mismatch_count' => count($check['mismatched']) + count($check['missing']),
         ];
     }
 

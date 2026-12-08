@@ -26,7 +26,7 @@ PrestaShop payment module for ComfinoPay deferred payments gateway - installment
 
 ## Compatibility
 
-### Current version (4.4.1 — last PHP 7.1 compatible release line)
+### Current version (4.5.0 — last PHP 7.1 compatible release line)
 
 - **PrestaShop**: 1.6.x, 1.7.x, 8.x, 9.x (minimal supported version of PrestaShop is 1.6.1.11)
 - **PHP**: 7.1 or higher
@@ -41,6 +41,44 @@ PrestaShop payment module for ComfinoPay deferred payments gateway - installment
 For legacy environments the latest version of the plugin compatible with PHP 5.6 and PrestaShop 1.6.0.14+: [3.6.1](https://github.com/comfino/PrestaShop/releases/tag/3.6.1)   
 It can be downloaded from here: [comfino.zip](https://github.com/comfino/PrestaShop/releases/download/3.6.1/comfino.zip)  
 We strongly recommend upgrading your store environment to at least version 1.7.8.11 and using plugins version 4.x.
+
+## Order cancellations
+
+A canceled order is reported to ComfinoPay at once. If ComfinoPay cannot be reached, the cancellation waits in the
+module and is sent again later, so it reaches ComfinoPay with a delay instead of being lost. Waiting cancellations are
+sent after the next status update from ComfinoPay, by the hourly task of the "Cron tasks manager" module (cronjobs) when
+it is installed, or with the button on the Plugin diagnostics tab.
+
+Without the "Cron tasks manager" module, a system cron job can call the module's `processqueue` address. The request is
+a POST with a JSON body holding the current Unix time, signed with the shop's API key (HMAC-SHA3-256) and accepted for
+5 minutes:
+
+```bash
+API_KEY='your production API key'
+BODY="{\"tenantKey\":null,\"timestamp\":$(date +%s)}"
+SIGNATURE=$(printf '%s' "$BODY" | openssl dgst -sha3-256 -hmac "$API_KEY" | sed 's/^.* //')
+
+curl -X POST -H 'Content-Type: application/json' -H "CR-HMAC-Signature: $SIGNATURE" --data "$BODY" \
+    'https://your-shop.example/module/comfino/processqueue'
+```
+
+Page caches must not cache the module addresses `/module/comfino/widgetsession`, `/module/comfino/paywalltoken`,
+`/module/comfino/processqueue` and `/module/comfino/sdkstatus`.
+
+## Requests from ComfinoPay
+
+A signed status notification (`module/comfino/transactionstatus`) is answered with `200` and a JSON body holding the
+order's items and totals (`cart`, `order.totalAmount`, `order.currency`, the stored financing offer) and the order status
+now. When the order cannot be read, the answer is `204` and the status is applied anyway. Before an order is marked paid
+(status `ACCEPTED`), the module compares the amount sent to ComfinoPay when the order was created and the order amount
+reported in the notification with the order total; on a difference the order keeps its state, gets a private note with
+both amounts, and the answer is still successful.
+
+## External services
+
+The module contacts ComfinoPay (the API and the script server `sdk.comfino.pl`) only after an API key is entered in its
+settings. What is sent, and when, is listed in the "External services" section of
+[docs/comfino.en.md](docs/comfino.en.md).
 
 ## Development
 
