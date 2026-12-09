@@ -65,6 +65,21 @@ class Api
     /** Re-registration interval of the cache invalidation URL at the ComfinoPay backend. */
     const CACHE_INVALIDATE_URL_REGISTRATION_TTL = 604800;
 
+    /** Place-order request field with the paywall track ID, written by the frontend SDK. */
+    const TRACK_ID_REQUEST_FIELD = 'comfino_track_id';
+
+    /** Track ID format accepted from cookies and requests, shared with the frontend SDK and the ComfinoPay API. */
+    const TRACK_ID_PATTERN = '/^[A-Za-z0-9_.:-]{1,128}$/';
+
+    /** Cookie keeping the checkout track ID between the paywall render and the order-create request. */
+    const CHECKOUT_TRACK_ID_COOKIE = 'comfino_checkout_track_id';
+
+    /** Same sliding lifetime as the SDK journey cookie, which the SDK clears when the shopper starts the payment. */
+    const CHECKOUT_TRACK_ID_COOKIE_TTL = 1800;
+
+    /** Cookie owned by the frontend SDK with the consent-gated shopper journey track ID (read only, never written). */
+    const JOURNEY_TRACK_ID_COOKIE = 'comfino_journey_track_id';
+
     /** @var bool */
     private static $is_sandbox_mode;
 
@@ -94,6 +109,14 @@ class Api
 
     /** @var array */
     private static $last_errors = [];
+
+    /**
+     * Correlation ID of this request's shopper journey: sent in the Comfino-Track-Id header of every API request and
+     * handed to the frontend SDK, which tags the widget and paywall events with it.
+     *
+     * @var string|null
+     */
+    private static $track_id;
 
     /**
      * @var \PaymentModule
@@ -862,6 +885,86 @@ class Api
     }
 
     /**
+     * Track ID of this request, generated on first use. Product pages get a fresh one per page load; checkout pages
+     * pin it first (see pinCheckoutTrackId()).
+     *
+     * @return string
+     */
+    public static function getTrackId()
+    {
+        if (self::$track_id === null) {
+            self::$track_id = self::generateTrackId();
+        }
+
+        return self::$track_id;
+    }
+
+    /**
+     * Reuses a track ID minted elsewhere (a request field or a cookie). No-op once a track ID has been generated or set
+     * for this request - its correlation ID must never change mid-request - and for a value of the wrong format.
+     *
+     * @param string|null $track_id
+     *
+     * @return void
+     */
+    public static function setTrackId($track_id)
+    {
+        if (self::$track_id !== null || !self::isValidTrackId($track_id)) {
+            return;
+        }
+
+        self::$track_id = $track_id;
+    }
+
+    /**
+     * Pins this request's track ID to the checkout-scoped cookie value, so a checkout-page paywall render and the later
+     * separate order-create request share the same track ID. Checkout-only: never call this from product-page
+     * rendering, where a fresh track ID per page load is the correct behavior.
+     *
+     * When the merchant enabled statistics consent, a valid SDK-owned journey cookie (set only with the shopper's
+     * analytics consent) takes precedence, so product-page widget events and checkout share one track ID. The journey
+     * cookie is never read with the setting off, and never written here.
+     *
+     * A valid track ID sent with the place-order request by the frontend SDK (the one of the paywall events, see
+     * TRACK_ID_REQUEST_FIELD) wins over both cookies: the SDK clears the journey cookie when the payment starts, and the
+     * checkout cookie may be missing or expired by then.
+     *
+     * Must run before the first API request of the request, which would otherwise generate a fresh track ID.
+     *
+     * @param mixed $submitted_track_id Track ID from the place-order request, empty when the request has none
+     *
+     * @return void
+     */
+    public static function pinCheckoutTrackId($submitted_track_id = '')
+    {
+        if (self::isValidTrackId($submitted_track_id)) {
+            self::setTrackId($submitted_track_id);
+        } elseif (self::isJourneyConsentEnabled() && self::isValidTrackIdCookie(self::JOURNEY_TRACK_ID_COOKIE)) {
+            self::setTrackId($_COOKIE[self::JOURNEY_TRACK_ID_COOKIE]);
+        } elseif (self::isValidTrackIdCookie(self::CHECKOUT_TRACK_ID_COOKIE)) {
+            self::setTrackId($_COOKIE[self::CHECKOUT_TRACK_ID_COOKIE]);
+        }
+
+        self::writeCheckoutTrackIdCookie(self::getTrackId(), time() + self::CHECKOUT_TRACK_ID_COOKIE_TTL);
+    }
+
+    /**
+     * Releases the checkout-scoped track ID after the order was created with it, so the next checkout of the same
+     * browser (a retry after a failed or canceled payment, another order within the cookie lifetime) starts a new
+     * journey instead of reusing the track ID of the finished one.
+     *
+     * The SDK-owned journey cookie is not touched here: the SDK clears it itself when the payment starts.
+     *
+     * @return void
+     */
+    public static function releaseCheckoutTrackId()
+    {
+        unset($_COOKIE[self::CHECKOUT_TRACK_ID_COOKIE]);
+
+        self::writeCheckoutTrackIdCookie('', time() - 3600);
+    }
+
+    /**
      * SHA3-256 is always available: natively on PHP >= 7.1, via the pure-PHP fallback
      * (Comfino\Crypto\Sha3) below that.
      *
@@ -1140,7 +1243,132 @@ class Api
             'Api-Key: ' . self::getApiKey(),
             'Api-Language: ' . \Context::getContext()->language->iso_code,
             'User-Agent: ' . self::getUserAgentHeader(),
+            // Correlates the request (e.g. order creation) with the widget and paywall events of the same journey.
+            'Comfino-Track-Id: ' . self::getTrackId(),
         ]);
+    }
+
+    /**
+     * @param mixed $track_id
+     *
+     * @return bool
+     */
+    private static function isValidTrackId($track_id)
+    {
+        return is_string($track_id) && preg_match(self::TRACK_ID_PATTERN, $track_id) === 1;
+    }
+
+    /**
+     * @param string $cookie_name
+     *
+     * @return bool
+     */
+    private static function isValidTrackIdCookie($cookie_name)
+    {
+        return isset($_COOKIE[$cookie_name]) && self::isValidTrackId($_COOKIE[$cookie_name]);
+    }
+
+    /**
+     * Whether the merchant enabled the shopper journey statistics, the only case the SDK journey cookie is read in.
+     *
+     * @return bool
+     */
+    private static function isJourneyConsentEnabled()
+    {
+        if (self::$module === null) {
+            return false;
+        }
+
+        $config_manager = new ConfigManager(self::$module);
+
+        return (bool) $config_manager->getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT');
+    }
+
+    /**
+     * Same format as the shared ComfinoPay API client: host name, timestamp and a random suffix, within
+     * TRACK_ID_PATTERN.
+     *
+     * @return string
+     */
+    private static function generateTrackId()
+    {
+        $host = gethostname();
+        $host = is_string($host) ? substr(preg_replace('/[^A-Za-z0-9_.:-]/', '', $host), 0, 64) : '';
+        $suffix = bin2hex(self::getRandomBytes(4));
+
+        if ($host === '') {
+            return 'trid-' . bin2hex(self::getRandomBytes(8));
+        }
+
+        return $host . '-' . sprintf('%.4F', microtime(true)) . '-' . $suffix;
+    }
+
+    /**
+     * random_bytes() is PHP 7.0+; PHP 5.6 falls back to OpenSSL and, as a last resort, mt_rand() - a track ID is a
+     * correlation ID, not a secret.
+     *
+     * @param int $length
+     *
+     * @return string
+     */
+    private static function getRandomBytes($length)
+    {
+        if (function_exists('random_bytes')) {
+            try {
+                return random_bytes($length);
+            } catch (\Exception $e) {
+                // Falls through to the fallbacks below.
+            }
+        }
+
+        if (function_exists('openssl_random_pseudo_bytes')) {
+            $bytes = openssl_random_pseudo_bytes($length);
+
+            if ($bytes !== false && strlen($bytes) === $length) {
+                return $bytes;
+            }
+        }
+
+        $bytes = '';
+
+        for ($i = 0; $i < $length; $i++) {
+            $bytes .= chr(mt_rand(0, 255));
+        }
+
+        return $bytes;
+    }
+
+    /**
+     * Writes the checkout track ID cookie (an expiry in the past deletes it).
+     *
+     * @param string $value
+     * @param int $expires
+     *
+     * @return void
+     */
+    private static function writeCheckoutTrackIdCookie($value, $expires)
+    {
+        if (headers_sent()) {
+            return;
+        }
+
+        /* Browsers drop a Secure cookie sent over plain HTTP, which would leave the order-create request without the
+           checkout track ID. */
+        $secure = (bool) \Tools::usingSecureMode();
+
+        if (PHP_VERSION_ID >= 70300) {
+            setcookie(self::CHECKOUT_TRACK_ID_COOKIE, $value, [
+                'expires' => $expires,
+                'path' => '/',
+                'secure' => $secure,
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ]);
+        } else {
+            /* setcookie()'s array options (needed for a clean SameSite flag) require PHP 7.3+, so older PHP versions
+               set SameSite with the well-known path-suffix workaround. */
+            setcookie(self::CHECKOUT_TRACK_ID_COOKIE, $value, $expires, '/; SameSite=Lax', '', $secure, true);
+        }
     }
 
     /**

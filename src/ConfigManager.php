@@ -758,6 +758,7 @@ class ConfigManager
             'widgetKey' => $widget_key !== '' ? $widget_key : null,
             'trackingConsent' => (bool) $this->getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT'),
             'consentControl' => $this->isConsentControlEnabled(),
+            'trackId' => Api::getTrackId(),
             'loggingToken' => PaywallAuthTokenGenerator::generateLoggingToken(
                 $widget_key,
                 $this->getErrorLoggingAccessToken()

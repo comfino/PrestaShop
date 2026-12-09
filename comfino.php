@@ -484,6 +484,8 @@ class Comfino extends PaymentModule
      */
     public function hookPayment($params)
     {
+        Comfino\Api::pinCheckoutTrackId();
+
         $product_types_filter = $this->getPaymentProductTypesFilter($params['cart']);
 
         if ($product_types_filter === false) {
@@ -510,6 +512,8 @@ class Comfino extends PaymentModule
      */
     public function hookPaymentOptions($params)
     {
+        Comfino\Api::pinCheckoutTrackId();
+
         $product_types_filter = $this->getPaymentProductTypesFilter($params['cart']);
 
         if ($product_types_filter === false) {
@@ -1947,6 +1951,8 @@ class Comfino extends PaymentModule
                 $widget_key,
                 $config_manager->getErrorLoggingAccessToken()
             ),
+            // Pinned in hookPayment()/hookPaymentOptions(), so the order-create request reuses it.
+            'trackId' => Comfino\Api::getTrackId(),
             'trackingConsent' => (bool) $config_manager->getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT'),
             'consentControl' => $config_manager->isConsentControlEnabled(),
             'loanAmount' => (int) $loan_amount,

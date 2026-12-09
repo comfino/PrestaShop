@@ -63,6 +63,10 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         Api::init($this->module);
         ErrorLogger::init();
 
+        /* Create the order with the track ID of the paywall events: sent with the payment form by the frontend SDK,
+           else the one of this checkout session's paywall render, if any (see Api::pinCheckoutTrackId()). */
+        Api::pinCheckoutTrackId(Tools::getValue(Api::TRACK_ID_REQUEST_FIELD, ''));
+
         parent::postProcess();
 
         if (!($this->module instanceof Comfino)) {
@@ -411,6 +415,9 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
                 true
             ));
         }
+
+        // The order is created: the next checkout starts a new journey (own track ID).
+        Api::releaseCheckoutTrackId();
 
         Tools::redirect($application_url);
     }
