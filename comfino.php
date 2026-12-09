@@ -31,7 +31,10 @@ require_once _PS_MODULE_DIR_ . 'comfino/src/Api.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/ApiCache.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/AuditLogger.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/ErrorLogger.php';
+require_once _PS_MODULE_DIR_ . 'comfino/src/AmountCheck.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/ConfigManager.php';
+require_once _PS_MODULE_DIR_ . 'comfino/src/LoanSelection.php';
+require_once _PS_MODULE_DIR_ . 'comfino/src/OrderRecord.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/OrderManager.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/PaywallAuthTokenGenerator.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/PaywallCartSerializer.php';
@@ -45,7 +48,7 @@ if (!defined('COMFINO_PS_17')) {
 }
 
 if (!defined('COMFINO_VERSION')) {
-    define('COMFINO_VERSION', '3.6.1');
+    define('COMFINO_VERSION', '3.6.2');
 }
 
 if (!defined('COMFINO_BUILD_TS')) {
@@ -66,7 +69,7 @@ class Comfino extends PaymentModule
     {
         $this->name = 'comfino';
         $this->tab = 'payments_gateways';
-        $this->version = '3.6.1';
+        $this->version = '3.6.2';
         $this->author = 'ComfinoPay';
         $this->module_key = '3d3e14c65281e816da083e34491d5a7f';
 
@@ -78,7 +81,7 @@ class Comfino extends PaymentModule
         $this->currencies_mode = 'checkbox';
 
         $this->controllers = [
-            'payment', 'notify', 'error', 'configuration', 'availableoffertypes', 'cacheinvalidate',
+            'payment', 'notify', 'error', 'configuration', 'availableoffertypes', 'cacheinvalidate', 'paywalltoken',
         ];
 
         parent::__construct();
@@ -109,6 +112,9 @@ class Comfino extends PaymentModule
         $config_manager = new Comfino\ConfigManager($this);
         $config_manager->initConfigurationValues();
         $config_manager->addCustomOrderStatuses();
+
+        // Every order placed from now on has its sent amount recorded, so a missing record counts as a mismatch.
+        Configuration::updateGlobalValue(Comfino\AmountCheck::OPTION_SINCE, time());
 
         if (!COMFINO_PS_17) {
             $this->registerHook('payment');
@@ -478,32 +484,15 @@ class Comfino extends PaymentModule
      */
     public function hookPayment($params)
     {
-        if (!$this->active || !$this->checkCurrency($params['cart']) || !$this->checkConfiguration()) {
+        Comfino\Api::pinCheckoutTrackId();
+
+        $product_types_filter = $this->getPaymentProductTypesFilter($params['cart']);
+
+        if ($product_types_filter === false) {
             return;
         }
-
-        Comfino\ErrorLogger::init();
-        Comfino\Api::init($this);
 
         $config_manager = new Comfino\ConfigManager($this);
-        $min_cart_value = (float) $config_manager->getConfigurationValue('COMFINO_MINIMAL_CART_AMOUNT');
-
-        if ($this->context->cart->getOrderTotal() < $min_cart_value) {
-            return;
-        }
-
-        if (!is_array(Comfino\Api::getProductTypes('paywall'))) {
-            /* The list of financial products is unavailable, and nothing usable is cached - withdraw the payment
-               method instead of rendering a tile that leads to a dead checkout. */
-            return;
-        }
-
-        $product_types_filter = $this->getProductTypesFilter($this->context->cart, $config_manager);
-
-        if ($product_types_filter === []) {
-            // Filters active - all product types disabled.
-            return;
-        }
 
         return $this->preparePaywallIframe(
             (int) ($this->context->cart->getOrderTotal() * 100),
@@ -523,32 +512,15 @@ class Comfino extends PaymentModule
      */
     public function hookPaymentOptions($params)
     {
-        if (!$this->active || !$this->checkCurrency($params['cart']) || !$this->checkConfiguration()) {
+        Comfino\Api::pinCheckoutTrackId();
+
+        $product_types_filter = $this->getPaymentProductTypesFilter($params['cart']);
+
+        if ($product_types_filter === false) {
             return;
         }
-
-        Comfino\ErrorLogger::init();
-        Comfino\Api::init($this);
 
         $config_manager = new Comfino\ConfigManager($this);
-        $min_cart_value = (float) $config_manager->getConfigurationValue('COMFINO_MINIMAL_CART_AMOUNT');
-
-        if ($this->context->cart->getOrderTotal() < $min_cart_value) {
-            return;
-        }
-
-        if (!is_array(Comfino\Api::getProductTypes('paywall'))) {
-            /* The list of financial products is unavailable, and nothing usable is cached - withdraw the payment
-               method instead of rendering a tile that leads to a dead checkout. */
-            return;
-        }
-
-        $product_types_filter = $this->getProductTypesFilter($this->context->cart, $config_manager);
-
-        if ($product_types_filter === []) {
-            // Filters active - all product types disabled.
-            return;
-        }
 
         $comfino_payment_option = new \PrestaShop\PrestaShop\Core\Payment\PaymentOption();
         $comfino_payment_option->setModuleName($this->name)
@@ -563,6 +535,9 @@ class Comfino extends PaymentModule
                 ['type' => 'hidden', 'name' => 'comfino_loan_type', 'value' => ''],
                 ['type' => 'hidden', 'name' => 'comfino_loan_term', 'value' => ''],
                 ['type' => 'hidden', 'name' => 'comfino_promo_code', 'value' => ''],
+                // Set by the emergency script when the payment window cannot be loaded.
+                ['type' => 'hidden', 'name' => 'comfino_sdk_unavailable', 'value' => ''],
+                ['type' => 'hidden', 'name' => 'comfino_sdk_failure_reason', 'value' => ''],
             ])
             ->setAdditionalInformation(
                 $this->preparePaywallIframe(
@@ -573,6 +548,19 @@ class Comfino extends PaymentModule
             );
 
         return [$comfino_payment_option];
+    }
+
+    /**
+     * Tells whether the ComfinoPay payment is offered for the cart: the same checks as the payment hooks, so a paywall
+     * token is never issued where the payment window would not be rendered.
+     *
+     * @param Cart $cart
+     *
+     * @return bool
+     */
+    public function isPaymentAvailable($cart)
+    {
+        return $this->getPaymentProductTypesFilter($cart) !== false;
     }
 
     /**
@@ -753,6 +741,11 @@ class Comfino extends PaymentModule
             return;
         }
 
+        if (!Comfino\Api::hasApiKey()) {
+            // Nothing is loaded from ComfinoPay before an API key is entered.
+            return;
+        }
+
         if ($controller === 'product') {
             $config_manager = new Comfino\ConfigManager($this);
 
@@ -791,6 +784,9 @@ class Comfino extends PaymentModule
             }
         } elseif (preg_match('/order|cart|checkout/', $controller)) {
             Comfino\Api::init($this);
+
+            // Local files first: they keep the payment method usable when the ComfinoPay CDN cannot be reached.
+            $this->addEmergencyAssets();
             $this->addStyleLink('comfino-item-gate', Comfino\Api::getCheckoutStyleUrl());
         }
     }
@@ -1162,6 +1158,48 @@ class Comfino extends PaymentModule
                                 'label' => $this->l('Minimal amount in cart'),
                                 'name' => 'COMFINO_MINIMAL_CART_AMOUNT',
                                 'required' => true,
+                            ],
+                            [
+                                'type' => 'switch',
+                                'label' => $this->l('Shopper journey statistics'),
+                                'name' => 'COMFINO_PAYWALL_TRACKING_CONSENT',
+                                'is_bool' => true,
+                                'values' => [
+                                    [
+                                        'id' => 'tracking_consent_on',
+                                        'value' => true,
+                                        'label' => $this->l('Enabled'),
+                                    ],
+                                    [
+                                        'id' => 'tracking_consent_off',
+                                        'value' => false,
+                                        'label' => $this->l('Disabled'),
+                                    ],
+                                ],
+                                'desc' => $this->l(
+                                    'Links the product page and checkout visits of the same shopper into one journey in the ComfinoPay statistics. Used only when the shopper has accepted statistics cookies.'
+                                ),
+                            ],
+                            [
+                                'type' => 'switch',
+                                'label' => $this->l('Statistics consent for shoppers'),
+                                'name' => 'COMFINO_TRACKING_CONSENT_CONTROL',
+                                'is_bool' => true,
+                                'values' => [
+                                    [
+                                        'id' => 'consent_control_on',
+                                        'value' => true,
+                                        'label' => $this->l('Enabled'),
+                                    ],
+                                    [
+                                        'id' => 'consent_control_off',
+                                        'value' => false,
+                                        'label' => $this->l('Disabled'),
+                                    ],
+                                ],
+                                'desc' => $this->l(
+                                    'Shows a ComfinoPay checkbox next to the widget and the ComfinoPay payment option, with which shoppers allow or refuse the shopper journey statistics themselves. Works only with shopper journey statistics on. Leave it off when your shop has its own cookie consent banner that passes the decision to ComfinoPay: its answer always takes precedence and hides the checkbox.'
+                                ),
                             ],
                         ],
                         'submit' => [
@@ -1547,7 +1585,7 @@ class Comfino extends PaymentModule
      */
     private function checkConfiguration()
     {
-        return (new Comfino\ConfigManager($this))->getConfigurationValue('COMFINO_API_KEY') !== null;
+        return Comfino\Api::hasApiKey();
     }
 
     /**
@@ -1586,6 +1624,11 @@ class Comfino extends PaymentModule
         $result &= Configuration::deleteByName('COMFINO_ERROR_LOGGING_ACCESS_TOKEN');
         $result &= Configuration::deleteByName('COMFINO_ERROR_LOGGING_ACCESS_TOKEN_EXPIRES_AT');
         $result &= Configuration::deleteByName(Comfino\ConfigManager::REMOTE_FLAG_ATTRIBUTES_EXPIRES_AT);
+        $result &= Configuration::deleteByName(Comfino\AmountCheck::OPTION_SINCE);
+
+        foreach (Comfino\LoanSelection::getReportTimestampOptions() as $option_name) {
+            $result &= Configuration::deleteByName($option_name);
+        }
 
         return $result;
     }
@@ -1708,6 +1751,45 @@ class Comfino extends PaymentModule
     }
 
     /**
+     * Runs the availability checks of the payment method for a cart.
+     *
+     * @param Cart $cart
+     *
+     * @return array|null|false product types filter (null: no category filter), false when the payment is not offered
+     */
+    private function getPaymentProductTypesFilter($cart)
+    {
+        if (!$this->active || !Validate::isLoadedObject($cart) || !$this->checkCurrency($cart) || !$this->checkConfiguration()) {
+            return false;
+        }
+
+        Comfino\ErrorLogger::init();
+        Comfino\Api::init($this);
+
+        $config_manager = new Comfino\ConfigManager($this);
+        $min_cart_value = (float) $config_manager->getConfigurationValue('COMFINO_MINIMAL_CART_AMOUNT');
+
+        if ($cart->getOrderTotal() < $min_cart_value) {
+            return false;
+        }
+
+        if (!is_array(Comfino\Api::getProductTypes('paywall'))) {
+            /* The list of financial products is unavailable, and nothing usable is cached - withdraw the payment
+               method instead of rendering a tile that leads to a dead checkout. */
+            return false;
+        }
+
+        $product_types_filter = $this->getProductTypesFilter($cart, $config_manager);
+
+        if ($product_types_filter === []) {
+            // Filters active - all product types disabled.
+            return false;
+        }
+
+        return $product_types_filter;
+    }
+
+    /**
      * @param Cart $cart
      * @param Comfino\ConfigManager $config_manager
      *
@@ -1735,6 +1817,40 @@ class Comfino extends PaymentModule
         }
 
         return $filtered_product_types;
+    }
+
+    /**
+     * Adds the local emergency script and stylesheet (checkout pages), before the CDN files.
+     *
+     * @return void
+     */
+    private function addEmergencyAssets()
+    {
+        if (COMFINO_PS_17) {
+            $this->context->controller->registerJavascript(
+                'comfino-emergency',
+                'modules/' . $this->name . '/views/js/front/comfino-emergency.min.js',
+                ['server' => 'local', 'position' => 'head', 'priority' => 10]
+            );
+            $this->context->controller->registerStylesheet(
+                'comfino-emergency',
+                'modules/' . $this->name . '/views/css/front/comfino-emergency.css',
+                ['server' => 'local']
+            );
+        } else {
+            $this->context->controller->addJS(_MODULE_DIR_ . $this->name . '/views/js/front/comfino-emergency.min.js');
+            $this->context->controller->addCSS(_MODULE_DIR_ . $this->name . '/views/css/front/comfino-emergency.css');
+        }
+    }
+
+    /**
+     * Local copy of the ComfinoPay logo, shown when the CDN copy cannot be loaded.
+     *
+     * @return string
+     */
+    private function getLocalLogoUrl()
+    {
+        return _MODULE_DIR_ . $this->name . '/views/img/comfino_logo.svg';
     }
 
     /**
@@ -1835,6 +1951,10 @@ class Comfino extends PaymentModule
                 $widget_key,
                 $config_manager->getErrorLoggingAccessToken()
             ),
+            // Pinned in hookPayment()/hookPaymentOptions(), so the order-create request reuses it.
+            'trackId' => Comfino\Api::getTrackId(),
+            'trackingConsent' => (bool) $config_manager->getConfigurationValue('COMFINO_PAYWALL_TRACKING_CONSENT'),
+            'consentControl' => $config_manager->isConsentControlEnabled(),
             'loanAmount' => (int) $loan_amount,
             'paymentMethodAuth' => Comfino\Api::getPaywallLogoAuthHash(),
             'environment' => Comfino\Api::isSandboxMode() ? 'sandbox' : 'production',
@@ -1853,6 +1973,10 @@ class Comfino extends PaymentModule
             ],
             'shopEnvironment' => Comfino\ShopEnvironmentReporter::getFrontendEnvironment(['type' => 'checkout']),
             'paymentMethodLabel' => $config_manager->getPaymentMethodLabel(),
+            /* The SDK renews an expired paywall token here (POST with selectionToken) before it builds the payment
+               window again. Ignored by SDK versions without the renewal. */
+            'authTokenUrl' => $this->context->link->getModuleLink($this->name, 'paywalltoken', [], true),
+            'selectionToken' => Tools::getToken(false),
         ];
 
         /* Encoded here rather than in the template so that the same escaping flags as the widget config blob
@@ -1862,11 +1986,19 @@ class Comfino extends PaymentModule
             JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES
         );
 
+        $comfino_emergency_config_json = json_encode(
+            ['checkout' => true, 'logoUrl' => $this->getLocalLogoUrl()],
+            JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES
+        );
+
         $this->smarty->assign(array_merge(
             $this->getTemplateVars(),
             [
                 'loan_amount' => (int) $loan_amount,
                 'comfino_settings_json' => $comfino_settings_json !== false ? $comfino_settings_json : '{}',
+                'comfino_emergency_config_json' => $comfino_emergency_config_json !== false
+                    ? $comfino_emergency_config_json
+                    : '{}',
                 'checkout_script_url' => Comfino\Api::getCheckoutScriptUrl(),
             ]
         ));

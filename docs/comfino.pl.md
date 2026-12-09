@@ -123,6 +123,41 @@ W trybie tym wtyczka używa klucza z zakładki `"USTAWIENIA DEWELOPERSKIE"` do k
         * miasto
         * kod kraju
 
+## USŁUGI I PRZESYŁANE DANE
+
+Moduł łączy się z usługami ComfinoPay dopiero po wprowadzeniu klucza API w jego ustawieniach. Wcześniej nie wysyła
+niczego do ComfinoPay i nie wczytuje niczego z ComfinoPay na stronach sklepu.
+
+* Usługi:
+    * API ComfinoPay: `https://api-ecommerce.comfino.pl` (produkcja), `https://api-ecommerce.craty.pl` (środowisko testowe).
+    * Skrypty, style i obrazy ComfinoPay (okno płatności, widget na stronie produktu): `https://sdk.comfino.pl`
+      (produkcja), `https://sdk.craty.pl` (środowisko testowe). Wczytuje je przeglądarka klienta.
+* Dane wysyłane przez moduł:
+    * Gdy klient płaci przez ComfinoPay: dane zamówienia i koszyka (produkty, ceny, ilości, koszt dostawy, kwoty) oraz
+      dane klienta wymienione w sekcji "UWAGI", potrzebne do przygotowania wniosku o finansowanie.
+    * W odpowiedziach na aktualizacje statusu płatności wysyłane przez ComfinoPay: produkty i kwoty zamówienia, jego
+      waluta, oferta finansowania wysłana z zamówieniem i bieżący status zamówienia. Bez danych klienta.
+    * Raporty błędów: treść błędu, wersje modułu, PrestaShop, PHP i bazy danych, nazwa serwera oraz żądanie wysłane do
+      ComfinoPay z usuniętymi danymi osobowymi.
+    * Raport środowiska sklepu (po zapisaniu ustawień): domena, szablon, język i waluta sklepu, wersje modułu,
+      PrestaShop, PHP i bazy danych oraz adres przykładowej strony produktu. Bez danych klienta.
+    * Powiadomienie o usunięciu: wysyłane raz, przy odinstalowaniu modułu.
+* Pliki cookie i pamięć przeglądarki w domenie sklepu:
+    * Przy wyłączonych "Statystykach ścieżki klienta" (domyślnie) widget i okno płatności nie zapisują plików cookie
+      ani niczego w pamięci lokalnej przeglądarki i nie wysyłają statystyk kliknięć klienta. Widget wysyła tylko to,
+      czego potrzebuje do pokazania oferty (cenę produktu), oraz krótkie raporty błędów (adres strony z zamaskowaną
+      ścieżką, rodzaj przeglądarki).
+    * Po ich włączeniu plik cookie `comfino_journey_track_id` (30 minut, odnawiany w trakcie przeglądania) łączy
+      wizyty jednego klienta na stronie produktu i w koszyku, a kliknięcia w baner i kalkulator są wysyłane do
+      ComfinoPay. Plik cookie jest zapisywany dopiero wtedy, gdy klient zaakceptuje statystyki: w banerze zgód sklepu
+      (baner ustawia `window.comfinoJourneyConsent = true` albo `false` lub wysyła zdarzenie `comfino:journey-consent`
+      z `detail: { granted: true }` albo `false`) albo, przy włączonej opcji "Zgoda klientów na statystyki", w polu
+      wyboru ComfinoPay. Pole wyboru zapisuje decyzję klienta w pamięci lokalnej przeglądarki
+      (`comfino_journey_consent`, 12 miesięcy). Odmowa od razu usuwa plik cookie.
+    * Moduł ani widget nie przekazują danych innym firmom.
+* Regulamin: https://comfino.pl/regulamin/
+* Polityka prywatności dla kontrahentów: https://comfino.pl/polityka-prywatnosci-dla-kontrahentow/
+
 ## PRZYKŁADOWY WYGLĄD KOSZYKA Z LISTĄ METOD PŁATNOŚCI
 
 ![Koszyk](images/pl/cart_payment_view_folded.png "Koszyk")

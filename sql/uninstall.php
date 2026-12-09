@@ -29,6 +29,7 @@ if (!defined('_PS_VERSION_')) {
 
 $sql = [];
 $sql[] = 'DROP TABLE IF EXISTS `' . _DB_PREFIX_ . 'comfino_orders`;';
+$sql[] = 'DROP TABLE IF EXISTS `' . _DB_PREFIX_ . 'comfino_order`;';
 
 foreach ($sql as $query) {
     if (Db::getInstance()->execute($query) == false) {

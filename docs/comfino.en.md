@@ -124,6 +124,41 @@ In this mode, the plugin uses the key from the `"DEVELOPER SETTINGS"` tab to com
         * city
         * country code
 
+## SERVICES AND DATA
+
+The module connects to ComfinoPay services only after an API key is entered in its settings. Before that it sends
+nothing to ComfinoPay and loads nothing from ComfinoPay on the shop pages.
+
+* Services:
+    * ComfinoPay API: `https://api-ecommerce.comfino.pl` (production), `https://api-ecommerce.craty.pl` (test environment).
+    * ComfinoPay frontend scripts, styles and images (payment window, product page widget): `https://sdk.comfino.pl`
+      (production), `https://sdk.craty.pl` (test environment). They are loaded by the customer's browser.
+* Data sent by the module:
+    * When the customer pays with ComfinoPay: the order and cart data (products, prices, quantities, delivery cost,
+      totals) and the customer data listed in the "REMARKS" section, needed to prepare the financing application.
+    * In answers to payment status updates sent by ComfinoPay: the order's products and totals, its currency, the
+      financing offer sent with the order and the current order status. No customer data.
+    * Error reports: the error message, the module, PrestaShop, PHP and database versions, the server name, and the
+      request sent to ComfinoPay with personal data removed.
+    * Shop environment report (after the settings are saved): the shop domain, theme, language and currency, the
+      module, PrestaShop, PHP and database versions, and the address of a sample product page. No customer data.
+    * Removal notice: sent once when the module is uninstalled.
+* Cookies and browser storage on the shop's domain:
+    * With "Shopper journey statistics" off (the default), the widget and the payment window write no cookies and
+      nothing to the browser's local storage, and send no statistics about the customer's clicks. The widget sends
+      only what it needs to show the offer (the product price) and short error reports (the page address with its
+      path masked, the browser type).
+    * With it on, the `comfino_journey_track_id` cookie (30 minutes, renewed while the customer browses) links the
+      product page and checkout visits of one customer, and banner and calculator clicks are sent to ComfinoPay. The
+      cookie is written only after the customer has accepted statistics: in the shop's consent banner (the banner sets
+      `window.comfinoJourneyConsent = true` or `false`, or dispatches the `comfino:journey-consent` event with
+      `detail: { granted: true }` or `false`) or, with "Statistics consent for shoppers" on, in the ComfinoPay checkbox.
+      The checkbox keeps the customer's decision in the browser's local storage (`comfino_journey_consent`, 12 months).
+      A refusal deletes the cookie at once.
+    * No other companies receive data from the module or the widget.
+* Terms of service: https://comfino.pl/regulamin/
+* Privacy policy for business partners: https://comfino.pl/polityka-prywatnosci-dla-kontrahentow/
+
 ## SAMPLE CART VIEW WITH A LIST OF PAYMENT METHODS
 
 ![Cart](images/en/cart_payment_view_folded.png "Cart")

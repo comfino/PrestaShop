@@ -31,6 +31,8 @@ require_once _PS_MODULE_DIR_ . 'comfino/src/Api.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/Api/Cart.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/ConfigManager.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/ErrorLogger.php';
+require_once _PS_MODULE_DIR_ . 'comfino/src/LoanSelection.php';
+require_once _PS_MODULE_DIR_ . 'comfino/src/OrderRecord.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/PaymentErrorCode.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/Order/Customer/Address.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/Order/Customer.php';
@@ -42,6 +44,7 @@ require_once _PS_MODULE_DIR_ . 'comfino/models/OrdersList.php';
 
 use Comfino\Api;
 use Comfino\ErrorLogger;
+use Comfino\LoanSelection;
 use Comfino\Order\CustomerInterface;
 use Comfino\Order\LoanParameters;
 use Comfino\OrderManager;
@@ -59,6 +62,10 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
     {
         Api::init($this->module);
         ErrorLogger::init();
+
+        /* Create the order with the track ID of the paywall events: sent with the payment form by the frontend SDK,
+           else the one of this checkout session's paywall render, if any (see Api::pinCheckoutTrackId()). */
+        Api::pinCheckoutTrackId(Tools::getValue(Api::TRACK_ID_REQUEST_FIELD, ''));
 
         parent::postProcess();
 
@@ -79,18 +86,20 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         }
 
         /* Loan parameters are written into hidden form inputs by the frontend SDK when the customer selects an offer,
-           and submitted together with the order. */
+           and submitted together with the order. A missing or invalid selection no longer sends the customer back:
+           the default offer is used instead (see below). */
         $loan_type = trim((string) Tools::getValue('comfino_loan_type', ''));
         $loan_term = (int) Tools::getValue('comfino_loan_term', 0);
 
+        /* Set by the local emergency script when the payment window could not be loaded: the customer saw no offer,
+           so a posted selection is not used. */
+        $sdk_unavailable = Tools::getValue('comfino_sdk_unavailable') === '1';
+        $sdk_failure_reason = $sdk_unavailable
+            ? LoanSelection::normalizeSdkFailureReason(Tools::getValue('comfino_sdk_failure_reason'))
+            : null;
+
         // Optional customer-entered promotional code, written as a hidden POST input by the checkout page script.
         $promo_code = Comfino\Order\PromoCode::normalize(Tools::getValue(Comfino\Order\PromoCode::REQUEST_FIELD));
-
-        if ($loan_type === '' || $loan_term <= 0 || $loan_term > self::MAX_LOAN_TERM) {
-            Tools::redirect('index.php?controller=order&step=1');
-
-            return;
-        }
 
         $tools = new Comfino\Tools($this->context);
 
@@ -189,10 +198,59 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
             ? $allowed_product_types
             : array_keys($available_product_types);
 
-        if (!in_array($loan_type, $product_type_allowlist, true)) {
-            Tools::redirect('index.php?controller=order&step=1');
+        if ($sdk_unavailable) {
+            $selection_reason = LoanSelection::REASON_SDK_UNAVAILABLE;
+        } elseif ($loan_type === '' || $loan_term === 0) {
+            $selection_reason = LoanSelection::REASON_NOT_POSTED;
+        } elseif ($loan_term < 0 || $loan_term > self::MAX_LOAN_TERM
+            || !in_array($loan_type, array_map('strval', $product_type_allowlist), true)
+        ) {
+            $selection_reason = LoanSelection::REASON_INVALID;
+        } else {
+            $selection_reason = null;
+        }
 
-            return;
+        // Reduced to the characters of a product type code: it is written into the order message and the report.
+        $requested_type = Tools::substr(preg_replace('/[^A-Z0-9_]/', '', Tools::strtoupper($loan_type)), 0, 40);
+        $requested_selection = $requested_type !== '' && $loan_term > 0 ? [$requested_type, $loan_term] : null;
+        $order_message = null;
+
+        if ($selection_reason !== null) {
+            /* The order is never refused because of the selection - the default offer is used and the customer
+               confirms the real offer on the ComfinoPay application pages. Only when there is no offer at all (or the
+               API does not answer) the customer goes back to the checkout. */
+            $financial_products = Api::getFinancialProducts(
+                $shop_cart->getTotalValue(),
+                is_array($allowed_product_types) ? $allowed_product_types : null
+            );
+
+            $default_product = is_array($financial_products)
+                ? LoanSelection::selectDefaultProduct($financial_products, array_map('strval', $product_type_allowlist))
+                : null;
+
+            if ($default_product === null) {
+                $this->errors[] = $this->module->l(
+                    'Payment method is temporarily unavailable. Please try again in a moment.'
+                );
+
+                if (COMFINO_PS_17) {
+                    $this->redirectWithNotifications('index.php?controller=order&step=1');
+                } else {
+                    $this->redirectWithNotificationsPs16('index.php?controller=order&step=1');
+                }
+
+                return;
+            }
+
+            $loan_type = $default_product['type'];
+            $loan_term = $default_product['term'];
+
+            $order_message = $this->getSelectionMessage(
+                $requested_selection,
+                [$loan_type, $loan_term],
+                $selection_reason,
+                $sdk_failure_reason
+            );
         }
 
         $this->module->validateOrder(
@@ -200,7 +258,7 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
             (int) Configuration::get('COMFINO_CREATED'),
             (float) ($shop_cart->getTotalValue() / 100),
             $this->module->displayName,
-            null,
+            $order_message,
             '',
             (int) $this->context->currency->id,
             false,
@@ -211,6 +269,23 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
            on - reload it to be able to update the order state further down. */
         $ps_order = new Order($this->module->currentOrder);
         $order_id = (string) $this->module->currentOrder;
+
+        if ($selection_reason !== null) {
+            // No customer data: the reason, the offers and the cart total only.
+            LoanSelection::report(
+                LoanSelection::getReportCode($selection_reason, $sdk_failure_reason),
+                sprintf(
+                    'Default offer used: externalId=%s; reason=%s; sdkFailure=%s; requested=%s; used=%s/%d; amount=%d',
+                    $order_id,
+                    $selection_reason,
+                    $sdk_failure_reason !== null ? $sdk_failure_reason : 'none',
+                    $requested_selection !== null ? $requested_selection[0] . '/' . $requested_selection[1] : 'none',
+                    $loan_type,
+                    $loan_term,
+                    $shop_cart->getTotalValue()
+                )
+            );
+        }
 
         if (!empty(trim(isset($billing_address->firstname) ? $billing_address->firstname : ''))) {
             // Use billing address to get customer names.
@@ -292,6 +367,12 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
             $promo_code
         );
 
+        /* The offer and the total sent with the order: answered in the status notification and checked before the
+           order is marked paid. Written before the request, so the row exists when the first notification comes. */
+        if (!Comfino\OrderRecord::save((int) $this->module->currentOrder, $loan_type, $loan_term, $shop_cart->getTotalValue())) {
+            ErrorLogger::logError('Order record', "Order #$order_id: the offer and the amount sent could not be stored.");
+        }
+
         $order_response = Api::createOrder($order);
         $request_uri = isset($_SERVER['REQUEST_URI']) ? Tools::safeOutput($_SERVER['REQUEST_URI']) : '';
 
@@ -334,6 +415,9 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
                 true
             ));
         }
+
+        // The order is created: the next checkout starts a new journey (own track ID).
+        Api::releaseCheckoutTrackId();
 
         Tools::redirect($application_url);
     }
@@ -410,6 +494,56 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         }
 
         return implode('.', array_slice($labels, -2));
+    }
+
+    /**
+     * Private order message recording that the default financing offer was sent instead of the customer's selection,
+     * and why.
+     *
+     * @param array|null $requested [type, term] submitted by the checkout, null when nothing usable arrived
+     * @param array $used [type, term] sent to ComfinoPay
+     * @param string $reason one of the LoanSelection::REASON_* constants
+     * @param string|null $sdk_failure_reason failure reported by the payment window loader
+     *
+     * @return string
+     */
+    private function getSelectionMessage($requested, array $used, $reason, $sdk_failure_reason)
+    {
+        $offer_text = $this->module->l('%s, %d months');
+
+        switch ($reason) {
+            case LoanSelection::REASON_SDK_UNAVAILABLE:
+                $reason_text = $this->module->l(
+                    'The ComfinoPay payment window could not be loaded for the customer, so the default financing offer was used. The customer chooses the offer on the ComfinoPay pages.'
+                );
+
+                if ($sdk_failure_reason !== null) {
+                    $reason_text .= ' ' . sprintf($this->module->l('Failure reported by the checkout: %s.'), $sdk_failure_reason);
+                }
+
+                break;
+
+            case LoanSelection::REASON_INVALID:
+                $reason_text = $this->module->l(
+                    'The selected financing offer is not available for this order, so the default financing offer was used.'
+                );
+
+                break;
+
+            default:
+                $reason_text = $this->module->l(
+                    'No financing offer selection arrived with the order, so the default financing offer was used.'
+                );
+        }
+
+        return sprintf(
+            $this->module->l('ComfinoPay: the financing offer was changed before the order was sent. Selected: %s. Used: %s. %s'),
+            $requested !== null && $reason !== LoanSelection::REASON_SDK_UNAVAILABLE
+                ? sprintf($offer_text, $requested[0], $requested[1])
+                : $this->module->l('none'),
+            sprintf($offer_text, $used[0], $used[1]),
+            $reason_text
+        );
     }
 
     // FIXME Implement proper logic for PrestaShop 1.6.

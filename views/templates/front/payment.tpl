@@ -37,8 +37,11 @@
 <input id="comfino-loan-type" name="comfino_loan_type" type="hidden" value="" />
 <input id="comfino-loan-term" name="comfino_loan_term" type="hidden" value="" />
 <input id="comfino-promo-code" name="comfino_promo_code" type="hidden" value="" />
+{* Shown only in emergency mode (comfino-emergency.css): the payment window could not be loaded. *}
+<p class="comfino-emergency-note">{l s="The financing offer will be chosen after you go to the ComfinoPay website." mod="comfino"}</p>
 {* The SDK renders the paywall iframe here. *}
 <div id="comfino-paywall-container"></div>
 
+<script type="application/json" id="comfino-emergency-config">{$comfino_emergency_config_json nofilter}</script>
 <script type="application/json" id="comfino-checkout-config">{$comfino_settings_json nofilter}</script>
 <script data-cfasync="false" src="{$checkout_script_url|escape:'htmlall':'UTF-8'}" data-comfino-checkout="1" crossorigin="anonymous"></script>

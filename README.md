@@ -38,6 +38,17 @@ For modern environments use a newer line of the plugin instead of this legacy re
 - **[4.x](https://github.com/comfino/PrestaShop/releases)** — PrestaShop 1.6.1.11+, 1.7.x, 8.x, 9.x; PHP 7.1 or higher.
 - **[5.0.0+](https://github.com/comfino/PrestaShop/releases)** — PrestaShop 8.0 or higher (8.x, 9.x); PHP 8.1 or higher (PrestaShop 1.6.x and 1.7.x are not supported).
 
+## Services and data
+
+The module contacts ComfinoPay only after an API key is entered. It then uses the ComfinoPay API
+(`api-ecommerce.comfino.pl`, test environment `api-ecommerce.craty.pl`) and the customer's browser loads the payment
+window and widget from `sdk.comfino.pl` (test environment `sdk.craty.pl`). The module sends order, cart and customer data
+when a customer pays with ComfinoPay, the order's products and totals in answers to payment status updates, error
+reports with personal data removed, a shop environment report, and a notice when it is uninstalled. Details:
+[English](docs/comfino.en.md#services-and-data), [Polish](docs/comfino.pl.md#usługi-i-przesyłane-dane).
+Terms: https://comfino.pl/regulamin/ · Privacy policy for business partners:
+https://comfino.pl/polityka-prywatnosci-dla-kontrahentow/
+
 ## Development
 
 ### Requirements

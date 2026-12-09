@@ -29,6 +29,7 @@ if (!defined('_PS_VERSION_')) {
 
 require_once _PS_MODULE_DIR_ . 'comfino/src/Api.php';
 require_once _PS_MODULE_DIR_ . 'comfino/src/ErrorLogger.php';
+require_once _PS_MODULE_DIR_ . 'comfino/src/OrderSnapshot.php';
 require_once _PS_MODULE_DIR_ . 'comfino/models/OrdersList.php';
 
 use Comfino\Api;
@@ -68,11 +69,43 @@ class ComfinoNotifyModuleFrontController extends ModuleFrontController
             exit($this->setResponse(400, 'Invalid status ' . OrdersList::CANCELLED_BY_SHOP . '.'));
         }
 
-        if (!OrdersList::processState($data['externalId'], $data['status'])) {
+        if (!OrdersList::processState($data['externalId'], $data['status'], $data)) {
             exit($this->setResponse(400, sprintf('Invalid status %s.', $data['status'])));
         }
 
-        exit($this->setResponse(200, 'OK'));
+        exit($this->setSnapshotResponse($data['externalId'], $data['status']));
+    }
+
+    /**
+     * Answers an applied status with the order's cart and totals. The snapshot never turns a success into a failure:
+     * when it cannot be built, the error goes to the local log and the answer is the plain "OK" of earlier versions.
+     *
+     * @param string $external_id
+     * @param string $status
+     *
+     * @return string
+     */
+    private function setSnapshotResponse($external_id, $status)
+    {
+        $body = false;
+
+        try {
+            $body = json_encode(Comfino\OrderSnapshot::build($external_id, $status));
+        } catch (Exception $e) {
+            ErrorLogger::logError('Status notification', 'Order snapshot not built: ' . $e->getMessage());
+        } catch (Throwable $e) {
+            // PHP 7+ errors; on PHP 5.6 this clause never matches.
+            ErrorLogger::logError('Status notification', 'Order snapshot not built: ' . $e->getMessage());
+        }
+
+        if (!is_string($body)) {
+            return $this->setResponse(200, 'OK');
+        }
+
+        http_response_code(200);
+        header('Content-Type: application/json');
+
+        return $body;
     }
 
     private function getSignature()
