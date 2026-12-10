@@ -441,6 +441,9 @@ final class Main
         $context = \Context::getContext();
 
         try {
+            // The getOrderTotal(true) already includes all price modifiers; never add priceModifier again.
+            $loanAmount = (int) round($cart->getOrderTotal() * 100);
+
             $authToken = PaywallAuthTokenGenerator::generateAuthToken(
                 (string) ConfigManager::getWidgetKey(),
                 (string) ConfigManager::getApiKey()
@@ -474,8 +477,6 @@ final class Main
                 // All product types filtered out — do not render the payment method.
                 return COMFINO_PS_17 ? [] : '';
             }
-
-            $loanAmount = ($shopCart !== null ? $shopCart->getTotalValue() : (int) round($cart->getOrderTotal() * 100));
         } catch (\Throwable $e) {
             FrontendManager::processError('Paywall rendering error', $e, null, null, null, '[ERROR]', OperationContext::PaywallRendering);
 
