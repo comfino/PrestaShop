@@ -1,5 +1,6 @@
 4.5.1
  - Reports about the payment window failing to load now say why it failed (file not delivered, timeout, start-up failure, refused script address); only files not delivered count as a ComfinoPay CDN outage.
+ - ComfinoPay no longer disappears at checkout when a one-page checkout module overrides the cart total calculation and that calculation fails; the amount is now recalculated from the cart contents in that case.
 
 4.5.0
  - Order cancellations and error reports are retried automatically when ComfinoPay is temporarily unreachable, with a diagnostics view and a back office notice. ComfinoPay stays available when the payment window cannot be loaded, the checkout label can show the names of all selected financing offers, separated by commas, the widget gets a standalone-calculator mode, shopper journey statistics settings were added, API key fields are masked, the financing offer and amount of an order are verified, and orders can be placed only from the shop's own checkout. Upgrades remove obsolete files; fixed widget prices on PrestaShop 9, lost status updates, a doubled ComfinoPay logo at checkout and order status names left over from older versions.

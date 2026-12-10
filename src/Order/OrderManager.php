@@ -71,7 +71,23 @@ final class OrderManager
      */
     public static function getShopCart(\Cart $cart, int $priceModifier, bool $loadProductCategories = false): Cart
     {
+        $products = $cart->getProducts();
         $totalValue = (int) round(round($cart->getOrderTotal(), 2) * 100);
+
+        if ($totalValue <= 0 && !empty($products)) {
+            try {
+                $productsTotal = array_sum(array_map(
+                    static function (array $row): float {
+                        return isset($row['total_wt']) && is_numeric($row['total_wt']) ? (float) $row['total_wt'] : 0.0;
+                    },
+                    $products
+                ));
+
+                $totalValue = (int) round(round($productsTotal + $cart->getTotalShippingCost(), 2) * 100);
+            } catch (\Throwable $e) {
+                // Keep the original (likely 0) total rather than letting a broken fallback break payment checks.
+            }
+        }
 
         if ($totalValue < 0) {
             throw new \InvalidArgumentException('Total value must be greater than 0.');
@@ -86,7 +102,7 @@ final class OrderManager
             static function (array $product) use ($loadProductCategories): CartItemInterface {
                 return self::buildCartItem($product, $loadProductCategories);
             },
-            $cart->getProducts()
+            $products
         );
 
         $totalNetValue = 0;
