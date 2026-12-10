@@ -72,37 +72,6 @@ abstract class RestEndpoint implements RestEndpointInterface
     }
 
     /**
-     * @param \ComfinoExternal\Psr\Http\Message\ServerRequestInterface $serverRequest
-     * @param string|null $endpointName
-     */
-    public function processRequest($serverRequest, $endpointName = null): ?array
-    {
-        if (!$this->endpointPathMatch($serverRequest, $endpointName)) {
-            throw new InvalidEndpoint('Endpoint path does not match request path.');
-        }
-
-        try {
-            if (!is_array($requestPayload = $this->getParsedRequestBody($serverRequest))) {
-                throw new InvalidRequest(
-                    (string) $serverRequest->getUri(),
-                    $serverRequest->getBody()->getContents(),
-                    'Invalid request payload.'
-                );
-            }
-        } catch (\JsonException $e) {
-            throw new InvalidRequest(
-                (string) $serverRequest->getUri(),
-                $serverRequest->getBody()->getContents(),
-                sprintf('Invalid request payload: %s', $e->getMessage()),
-                $e->getCode(),
-                $e
-            );
-        }
-
-        return $requestPayload;
-    }
-
-    /**
      * @param ServerRequestInterface $serverRequest
      * @param string|null $endpointName
      * @return bool
@@ -140,6 +109,37 @@ abstract class RestEndpoint implements RestEndpointInterface
 
         if (strtoupper($serverRequest->getMethod()) === 'POST') {
             return $serverRequest->getParsedBody();
+        }
+
+        return $requestPayload;
+    }
+
+    /**
+     * @param \ComfinoExternal\Psr\Http\Message\ServerRequestInterface $serverRequest
+     * @param string|null $endpointName
+     */
+    public function processRequest($serverRequest, $endpointName = null): ?array
+    {
+        if (!$this->endpointPathMatch($serverRequest, $endpointName)) {
+            throw new InvalidEndpoint('Endpoint path does not match request path.');
+        }
+
+        try {
+            if (!is_array($requestPayload = $this->getParsedRequestBody($serverRequest))) {
+                throw new InvalidRequest(
+                    (string) $serverRequest->getUri(),
+                    $serverRequest->getBody()->getContents(),
+                    'Invalid request payload.'
+                );
+            }
+        } catch (\JsonException $e) {
+            throw new InvalidRequest(
+                (string) $serverRequest->getUri(),
+                $serverRequest->getBody()->getContents(),
+                sprintf('Invalid request payload: %s', $e->getMessage()),
+                $e->getCode(),
+                $e
+            );
         }
 
         return $requestPayload;

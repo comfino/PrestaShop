@@ -79,7 +79,37 @@ class SdkStatusControllerTest extends TestCase
         $this->assertSame(204, SdkAvailability::handleStatusRequest('POST', $this->body('failed'), 'https://www.shop.test', null, null, ['shop.test']));
 
         $this->assertTrue(SdkAvailability::isUnavailable());
-        $this->assertSame([['unavailable', 1, 1]], $this->reports);
+        $this->assertSame([['unavailable', 1, 1, 'load']], $this->reports);
+    }
+
+    public function testStallIsAnOutage()
+    {
+        $this->assertSame(204, SdkAvailability::handleStatusRequest('POST', $this->body('failed', 'stall', 3), null, null, 'same-origin', ['shop.test']));
+
+        $this->assertTrue(SdkAvailability::isUnavailable());
+        $this->assertSame([['unavailable', 3, 1, 'stall']], $this->reports);
+    }
+
+    public function testInitFailureIsReportedWithoutRaisingTheFlag()
+    {
+        $this->assertSame(204, SdkAvailability::handleStatusRequest('POST', $this->body('failed', 'init', 3), null, null, 'same-origin', ['shop.test']));
+
+        $this->assertFalse(SdkAvailability::isUnavailable());
+        $this->assertSame([['unavailable', 3, 1, 'init']], $this->reports);
+    }
+
+    public function testRefusedSdkUrlIsReportedAsAConfigurationError()
+    {
+        $this->assertSame(204, SdkAvailability::handleStatusRequest('POST', $this->body('failed', 'config', 3), null, null, 'same-origin', ['shop.test']));
+
+        $this->assertFalse(SdkAvailability::isUnavailable());
+        $this->assertSame([['url_refused', 3, 1]], $this->reports);
+    }
+
+    public function testUnknownReasonIsRefused()
+    {
+        $this->assertSame(400, SdkAvailability::handleStatusRequest('POST', $this->body('failed', 'broken'), null, null, 'same-origin', ['shop.test']));
+        $this->assertSame([], $this->reports);
     }
 
     public function testControllerIsRegisteredAndWired()
@@ -116,9 +146,14 @@ class SdkStatusControllerTest extends TestCase
                 $this->reports = &$reports;
             }
 
-            public function reportUnavailable($since, $asset, $failures, $emergency, $online): void
+            public function reportUnavailable($since, $asset, $failures, $emergency, $online, $reason = 'load'): void
             {
-                $this->reports[] = ['unavailable', $asset, $failures];
+                $this->reports[] = ['unavailable', $asset, $failures, $reason];
+            }
+
+            public function reportUrlRefused($since, $asset, $failures, $emergency, $online): void
+            {
+                $this->reports[] = ['url_refused', $asset, $failures];
             }
 
             public function reportRecovered($since, $durationSeconds, $failures): void
@@ -139,8 +174,14 @@ class SdkStatusControllerTest extends TestCase
         parent::tearDown();
     }
 
-    private function body(string $state): string
+    private function body(string $state, ?string $reason = null, int $asset = 1): string
     {
-        return json_encode(['v' => 1, 'state' => $state, 'asset' => 1, 'emergency' => true, 'online' => true]);
+        $report = ['v' => 1, 'state' => $state, 'asset' => $asset, 'emergency' => true, 'online' => true];
+
+        if ($reason !== null) {
+            $report['reason'] = $reason;
+        }
+
+        return json_encode($report);
     }
 }

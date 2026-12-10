@@ -118,14 +118,6 @@ abstract class Request
     }
 
     /**
-     * @param int $statusCode
-     */
-    public function isIdempotentFailure($statusCode): bool
-    {
-        return false;
-    }
-
-    /**
      * @param string $method
      * @return void
      */
@@ -208,4 +200,12 @@ abstract class Request
      * @return array|null
      */
     abstract protected function prepareRequestBody(): ?array;
+
+    /**
+     * @param int $statusCode
+     */
+    public function isIdempotentFailure($statusCode): bool
+    {
+        return false;
+    }
 }

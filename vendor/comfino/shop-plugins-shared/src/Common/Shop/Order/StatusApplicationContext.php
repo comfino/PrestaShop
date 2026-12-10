@@ -64,6 +64,14 @@ final class StatusApplicationContext
         return false;
     }
 
+    /**
+     * @param string $scope
+     */
+    private function __construct(string $scope = '')
+    {
+        $this->scope = $scope;
+    }
+
     public function getScope(): string
     {
         return $this->scope;
@@ -102,13 +110,5 @@ final class StatusApplicationContext
     public function getDepth(): int
     {
         return $this->depth;
-    }
-
-    /**
-     * @param string $scope
-     */
-    private function __construct(string $scope = '')
-    {
-        $this->scope = $scope;
     }
 }

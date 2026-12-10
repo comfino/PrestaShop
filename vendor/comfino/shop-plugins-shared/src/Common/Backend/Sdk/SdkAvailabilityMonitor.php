@@ -35,6 +35,12 @@ final class SdkAvailabilityMonitor
     public const CACHE_KEY_UNAVAILABLE = 'comfino_sdk_unavailable';
     public const CACHE_KEY_FAILED_REPORTED = 'comfino_sdk_failed_reported';
     public const CACHE_KEY_RECOVERED_REPORTED = 'comfino_sdk_recovered_reported';
+    public const CACHE_KEY_INIT_FAILURES = 'comfino_sdk_init_failures';
+    public const CACHE_KEY_INIT_REPORTED = 'comfino_sdk_init_reported';
+    public const CACHE_KEY_URL_REFUSED = 'comfino_sdk_url_refused';
+    public const CACHE_KEY_URL_REFUSED_REPORTED = 'comfino_sdk_url_refused_reported';
+
+    public const URL_REFUSED_WINDOW_SECONDS = 86400;
 
     /**
      * @var \Comfino\Common\Backend\Clock\ClockInterface
@@ -78,12 +84,50 @@ final class SdkAvailabilityMonitor
      * @param int $asset
      * @param bool $emergency
      * @param bool|null $online
+     * @param string $reason
      * @return bool
      */
-    public function reportFailure(int $asset, bool $emergency, ?bool $online = null): bool
-    {
-        if (!SdkAsset::isValid($asset)) {
+    public function reportFailure(
+        int $asset,
+        bool $emergency,
+        ?bool $online = null,
+        string $reason = SdkFailureReason::LOAD
+    ): bool {
+        if (!SdkAsset::isValid($asset) || !SdkFailureReason::isValid($reason)) {
             return false;
+        }
+
+        if ($reason === SdkFailureReason::INIT) {
+            return $this->recordWithoutFlag(
+                self::CACHE_KEY_INIT_FAILURES,
+                self::CACHE_KEY_INIT_REPORTED,
+                $this->windowSeconds,
+                $asset,
+                $emergency,
+                function (array $state, int $failures) use ($emergency, $online): void {
+                    $this->reporter->reportUnavailable(
+                        $state['since'],
+                        $state['asset'],
+                        $failures,
+                        $emergency,
+                        $online,
+                        SdkFailureReason::INIT
+                    );
+                }
+            );
+        }
+
+        if ($reason === SdkFailureReason::CONFIG) {
+            return $this->recordWithoutFlag(
+                self::CACHE_KEY_URL_REFUSED,
+                self::CACHE_KEY_URL_REFUSED_REPORTED,
+                self::URL_REFUSED_WINDOW_SECONDS,
+                $asset,
+                $emergency,
+                function (array $state, int $failures) use ($emergency, $online): void {
+                    $this->reporter->reportUrlRefused($state['since'], $state['asset'], $failures, $emergency, $online);
+                }
+            );
         }
 
         try {
@@ -121,7 +165,8 @@ final class SdkAvailabilityMonitor
                 $flag['asset'],
                 max(1, $flag['failures'] - $flag['reported']),
                 $emergency,
-                $online
+                $online,
+                $reason
             );
 
             $flag['reported'] = $flag['failures'];
@@ -197,9 +242,69 @@ final class SdkAvailabilityMonitor
     }
 
     /**
+     * @param callable(array{since: int, asset: int, failures: int, emergency: bool, reported: int, updated: int}, int): void $forward
+     */
+    private function recordWithoutFlag(
+        string $stateKey,
+        string $stampKey,
+        int $windowSeconds,
+        int $asset,
+        bool $emergency,
+        callable $forward
+    ): bool {
+        try {
+            $now = $this->clock->now();
+            $stateItem = $this->cachePool->getItem($stateKey);
+            $state = $this->readFlag($stateItem, $now, $windowSeconds);
+
+            if ($state === null) {
+                $state = [
+                    'since' => $now,
+                    'asset' => $asset,
+                    'failures' => 1,
+                    'emergency' => $emergency,
+                    'reported' => 0,
+                    'updated' => $now,
+                ];
+            } else {
+                $state['failures']++;
+                $state['emergency'] = $emergency;
+                $state['updated'] = $now;
+
+                if ($asset === SdkAsset::SDK_CORE) {
+                    $state['asset'] = $asset;
+                }
+            }
+
+            $this->saveItem($stateItem, $state, $windowSeconds);
+
+            if ($this->readStamp($stampKey, $now, $windowSeconds) !== null) {
+                return false;
+            }
+
+            $forward($state, max(1, $state['failures'] - $state['reported']));
+
+            $state['reported'] = $state['failures'];
+
+            $this->saveItem($stateItem, $state, $windowSeconds);
+            $this->saveItem(
+                $this->cachePool->getItem($stampKey),
+                ['at' => $now, 'failuresAtReport' => $state['failures']],
+                $windowSeconds
+            );
+
+            return true;
+        } catch (\Throwable $e) {
+            $this->logFailure('SDK failure could not be recorded or reported.', $e);
+
+            return false;
+        }
+    }
+
+    /**
      * @return array{since: int, asset: int, failures: int, emergency: bool, reported: int, updated: int}|null
      */
-    private function readFlag(CacheItemInterface $item, int $now): ?array
+    private function readFlag(CacheItemInterface $item, int $now, ?int $windowSeconds = null): ?array
     {
         if (!$item->isHit()) {
             return null;
@@ -215,7 +320,7 @@ final class SdkAvailabilityMonitor
 
         $updated = isset($value['updated']) && is_int($value['updated']) ? $value['updated'] : $value['since'];
 
-        if ($now - $updated >= $this->windowSeconds) {
+        if ($now - $updated >= ($windowSeconds ?? $this->windowSeconds)) {
             return null;
         }
 
@@ -232,7 +337,7 @@ final class SdkAvailabilityMonitor
     /**
      * @return array<string, int>|null
      */
-    private function readStamp(string $key, int $now): ?array
+    private function readStamp(string $key, int $now, ?int $windowSeconds = null): ?array
     {
         $item = $this->cachePool->getItem($key);
 
@@ -242,17 +347,17 @@ final class SdkAvailabilityMonitor
 
         $value = $item->get();
 
-        if (!is_array($value) || !isset($value['at']) || !is_int($value['at']) || $now - $value['at'] >= $this->windowSeconds) {
+        if (!is_array($value) || !isset($value['at']) || !is_int($value['at']) || $now - $value['at'] >= ($windowSeconds ?? $this->windowSeconds)) {
             return null;
         }
 
         return $value;
     }
 
-    private function saveItem(CacheItemInterface $item, array $value): void
+    private function saveItem(CacheItemInterface $item, array $value, ?int $windowSeconds = null): void
     {
         $item->set($value);
-        $item->expiresAfter($this->windowSeconds);
+        $item->expiresAfter($windowSeconds ?? $this->windowSeconds);
 
         $this->cachePool->save($item);
     }
