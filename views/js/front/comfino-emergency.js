@@ -32,6 +32,10 @@
     const OPTION_CLASS = 'comfino-emergency-option';
     const STALL_TIMEOUT_MS = 10000;
 
+    /* Reasons of a failed report: only load and stall are CDN delivery outages; init (the SDK loaded but could not
+       start) and config (SDK URL refused) are reported apart. */
+    const REASONS = ['load', 'stall', 'init', 'config'];
+
     let config = null;
     let emergency = false;
     let ready = false;
@@ -92,7 +96,7 @@
         }
     }
 
-    function sendStatus(state, asset)
+    function sendStatus(state, asset, reason)
     {
         const settings = getConfig();
 
@@ -108,13 +112,19 @@
 
         sessionFlag(flag, true);
 
-        const body = JSON.stringify({
+        const report = {
             v: 1,
             state: state,
             asset: asset,
             online: typeof navigator.onLine === 'boolean' ? navigator.onLine : null,
             emergency: emergency
-        });
+        };
+
+        if (state === 'failed' && REASONS.indexOf(reason) !== -1) {
+            report.reason = reason;
+        }
+
+        const body = JSON.stringify(report);
 
         if (typeof window.fetch === 'function') {
             window.fetch(settings.statusUrl, {
@@ -133,14 +143,14 @@
         }
     }
 
-    function reportFailure(asset)
+    function reportFailure(asset, reason)
     {
         // The shop already knows: later sessions stay quiet until the flag expires or the CDN works again.
         if (getConfig().sdkUnavailable === true) {
             return;
         }
 
-        sendStatus('failed', asset);
+        sendStatus('failed', asset, reason);
     }
 
     function setInputs(name, value)
@@ -244,11 +254,11 @@
         }
     }
 
-    function enterEmergency(asset)
+    function enterEmergency(asset, reason)
     {
         if (ready || !isCheckout()) {
             if (asset !== undefined) {
-                reportFailure(asset);
+                reportFailure(asset, reason);
             }
 
             return;
@@ -280,7 +290,7 @@
         }
 
         if (asset !== undefined) {
-            reportFailure(asset);
+            reportFailure(asset, reason);
         }
     }
 
@@ -336,6 +346,54 @@
             window.__comfinoPaywallBootstrapped === true;
     }
 
+    /* Classifies a failure by the SDK promise slot: resolved = 'init', rejected or cleared = 'load', pending = the
+       fallback ('stall'). No slot = 'config' when the checkout script ran, otherwise the fallback. */
+    function classifySdkFailure(fallback, callback)
+    {
+        const hasSlot = Object.prototype.hasOwnProperty.call(window, '__comfinoSdkPromise');
+        const slot = hasSlot ? window.__comfinoSdkPromise : undefined;
+
+        if (!hasSlot) {
+            callback(window.__comfinoRegistrarLoaded === true ? 'config' : fallback);
+
+            return;
+        }
+
+        if (!slot || typeof slot.then !== 'function') {
+            callback('load');
+
+            return;
+        }
+
+        let settled = false;
+
+        function finish(reason)
+        {
+            if (!settled) {
+                settled = true;
+                callback(reason);
+            }
+        }
+
+        slot.then(safe(function () { finish('init'); }), safe(function () { finish('load'); }));
+
+        window.setTimeout(safe(function () { finish(fallback); }), 0);
+    }
+
+    function enterSdkCoreEmergency(fallback)
+    {
+        classifySdkFailure(fallback, function (reason) {
+            enterEmergency(ASSET_SDK_CORE, reason);
+        });
+    }
+
+    function getEventReason(event)
+    {
+        const detail = event && event.detail;
+
+        return detail && typeof detail.reason === 'string' ? detail.reason : undefined;
+    }
+
     function tileExists()
     {
         return document.querySelector('input[data-module-name="comfino"], .payment_module.comfino') !== null;
@@ -353,20 +411,26 @@
 
         if (tag === 'script') {
             if (target.hasAttribute('data-comfino-checkout')) {
-                enterEmergency(ASSET_CHECKOUT_SCRIPT);
+                enterEmergency(ASSET_CHECKOUT_SCRIPT, 'load');
             } else if (
                 target.hasAttribute('data-comfino-widget') ||
                 /\/product\/v1\/comfino-prestashop-widget(\.min)?\.js/.test(target.getAttribute('src') || '')
             ) {
-                reportFailure(ASSET_WIDGET_SCRIPT);
+                reportFailure(ASSET_WIDGET_SCRIPT, 'load');
             }
         } else if (tag === 'link' && /comfino-item-gate/.test(target.getAttribute('href') || '')) {
-            reportFailure(ASSET_STYLESHEET);
+            reportFailure(ASSET_STYLESHEET, 'load');
         }
     }), true);
 
-    document.addEventListener('comfino:sdk-failed', safe(function () {
-        enterEmergency(ASSET_SDK_CORE);
+    document.addEventListener('comfino:sdk-failed', safe(function (event) {
+        const reason = getEventReason(event);
+
+        if (reason !== undefined) {
+            enterEmergency(ASSET_SDK_CORE, reason);
+        } else {
+            enterSdkCoreEmergency('load');
+        }
     }));
 
     document.addEventListener('comfino:sdk-ready', safe(function () {
@@ -395,7 +459,11 @@
                 }
 
                 if (element.classList.contains(FAILED_CLASS)) {
-                    enterEmergency(checkoutScriptRan() ? ASSET_SDK_CORE : ASSET_CHECKOUT_SCRIPT);
+                    if (checkoutScriptRan()) {
+                        enterSdkCoreEmergency('stall');
+                    } else {
+                        enterEmergency(ASSET_CHECKOUT_SCRIPT, 'load');
+                    }
                 }
             }
         }));
@@ -424,7 +492,11 @@
         // The CDN file hangs, or the payment window never became ready.
         window.setTimeout(safe(function () {
             if (!ready && tileExists() && !document.querySelector('.' + READY_CLASS)) {
-                enterEmergency(checkoutScriptRan() ? ASSET_SDK_CORE : ASSET_CHECKOUT_SCRIPT);
+                if (checkoutScriptRan()) {
+                    enterSdkCoreEmergency('stall');
+                } else {
+                    enterEmergency(ASSET_CHECKOUT_SCRIPT, 'stall');
+                }
             }
         }), STALL_TIMEOUT_MS);
     }

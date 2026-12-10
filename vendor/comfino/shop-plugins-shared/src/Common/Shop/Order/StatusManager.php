@@ -63,6 +63,12 @@ class StatusManager
         return self::$instances[$scope] = self::$instances[$scope] ?? new self($orderStatusAdapter, $scope);
     }
 
+    private function __construct(OrderStatusAdapterInterface $orderStatusAdapter, string $scope = '')
+    {
+        $this->orderStatusAdapter = $orderStatusAdapter;
+        $this->scope = $scope;
+    }
+
     /**
      * @param string $externalId
      * @param string $status
@@ -91,11 +97,5 @@ class StatusManager
     public function applicationContext(): StatusApplicationContext
     {
         return StatusApplicationContext::forScope($this->scope);
-    }
-
-    private function __construct(OrderStatusAdapterInterface $orderStatusAdapter, string $scope = '')
-    {
-        $this->orderStatusAdapter = $orderStatusAdapter;
-        $this->scope = $scope;
     }
 }

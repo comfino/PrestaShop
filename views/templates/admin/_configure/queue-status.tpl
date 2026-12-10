@@ -135,7 +135,7 @@
     </table>
     {if $queue_diagnostics.queue_enabled}
         <p class="help-block">
-            {l s="Waiting cancellations are sent automatically after the next status update from ComfinoPay, by the hourly task of the Cron tasks manager module, or on a call to:" mod="comfino"}
+            {l s="Waiting cancellations are sent automatically on a shop visit once ComfinoPay answers again (at most once a minute), after a status update from ComfinoPay, by the hourly task of the Cron tasks manager module, or on a call to:" mod="comfino"}
             <code>{$queue_drain_url|escape:'htmlall':'UTF-8'}</code>
         </p>
         <button type="submit" name="submit_queue_drain" class="btn btn-default">

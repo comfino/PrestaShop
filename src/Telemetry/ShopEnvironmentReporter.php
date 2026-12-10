@@ -47,6 +47,9 @@ if (!defined('_PS_VERSION_')) {
  */
 final class ShopEnvironmentReporter
 {
+    /** Technical name of the PrestaShop "Cron tasks manager" module. */
+    private const CRON_MODULE_NAME = 'cronjobs';
+
     /**
      * Builds and sends the current shop environment report to the ComfinoPay API.
      *
@@ -148,8 +151,29 @@ final class ShopEnvironmentReporter
                 'cache_modules_names' => self::formatDetectedModules($cacheModules),
             ],
             self::buildFileConsistencyMeta(),
-            self::buildClockOffsetMeta()
+            self::buildClockOffsetMeta(),
+            self::buildCronModuleMeta()
         );
+    }
+
+    /**
+     * Whether the PrestaShop "Cron tasks manager" module is installed and enabled. Its hourly task is one of the ways
+     * waiting cancellations are sent; without it the shop relies on its own traffic. Flags only.
+     *
+     * @return array<string, bool>
+     */
+    private static function buildCronModuleMeta(): array
+    {
+        try {
+            $installed = (bool) \Module::isInstalled(self::CRON_MODULE_NAME);
+
+            return [
+                'cron_module_installed' => $installed,
+                'cron_module_enabled' => $installed && (bool) \Module::isEnabled(self::CRON_MODULE_NAME),
+            ];
+        } catch (\Throwable $e) {
+            return [];
+        }
     }
 
     /**

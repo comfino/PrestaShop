@@ -1,3 +1,7 @@
+4.5.1
+ - Reports about the payment window failing to load now say why it failed (file not delivered, timeout, start-up failure, refused script address); only files not delivered count as a ComfinoPay CDN outage.
+ - Waiting cancellations and error reports are now also sent on an ordinary shop visit once ComfinoPay answers again (checked at most once a minute), so they no longer depend on the cron task. The shop environment report says whether the Cron tasks manager module is installed and enabled.
+
 4.5.0
  - Order cancellations and error reports are retried automatically when ComfinoPay is temporarily unreachable, with a diagnostics view and a back office notice. ComfinoPay stays available when the payment window cannot be loaded, the checkout label can show the names of all selected financing offers, separated by commas, the widget gets a standalone-calculator mode, shopper journey statistics settings were added, API key fields are masked, the financing offer and amount of an order are verified, and orders can be placed only from the shop's own checkout. Upgrades remove obsolete files; fixed widget prices on PrestaShop 9, lost status updates, a doubled ComfinoPay logo at checkout and order status names left over from older versions.
  - Product types, widget types and creditors: a failed request is not repeated for 5 minutes, the last good list is served while the API fails, and the fallback lifetime has a random jitter so shops do not refresh together.

@@ -37,11 +37,11 @@ if (!defined('COMFINO_MODULE_NAME')) {
 }
 
 if (!defined('COMFINO_VERSION')) {
-    define('COMFINO_VERSION', '4.5.0');
+    define('COMFINO_VERSION', '4.5.1');
 }
 
 if (!defined('COMFINO_BUILD_TS')) {
-    define('COMFINO_BUILD_TS', 1796220148);
+    define('COMFINO_BUILD_TS', 1796893165);
 }
 
 /* Notice: source code of this script MUST be compatible with PHP 5.6 syntax. */
@@ -55,7 +55,7 @@ class Comfino extends PaymentModule
     {
         $this->name = 'comfino';
         $this->tab = 'payments_gateways';
-        $this->version = '4.5.0';
+        $this->version = '4.5.1';
         $this->author = 'ComfinoPay';
         $this->module_key = '3d3e14c65281e816da083e34491d5a7f';
 
@@ -264,6 +264,9 @@ class Comfino extends PaymentModule
             $this->displayNotificationsPs16();
         }
 
+        // Sends cancellations and reports that waited out a ComfinoPay outage; needs no cron task.
+        Comfino\Queue\QueueBootstrap::scheduleTrafficDrain();
+
         if (empty($controller = $this->detectController())) {
             return;
         }
@@ -437,6 +440,8 @@ class Comfino extends PaymentModule
      */
     public function hookDisplayBackOfficeHeader(array $params)
     {
+        Comfino\Queue\QueueBootstrap::scheduleTrafficDrain();
+
         if (Tools::getValue('controller') !== 'AdminDashboard') {
             return '';
         }

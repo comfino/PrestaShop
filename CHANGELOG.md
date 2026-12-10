@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.5.1](https://github.com/comfino/PrestaShop/tree/4.5.1) (2026-12-10)
+
+### Added
+- Waiting cancellations and error reports are now also sent on an ordinary shop visit once ComfinoPay answers again (checked at most once a minute), so they no longer depend on the cron task.
+- The shop environment report says whether the Cron tasks manager module is installed and enabled.
+
+### Fixed
+- Reports about the payment window failing to load now say why it failed: a file not delivered by the ComfinoPay CDN, a timeout, a payment window that loaded but could not start, or a refused script address. Only files not delivered count as an outage of the ComfinoPay CDN, so a start-up failure no longer starts other shoppers' checkouts in the emergency mode.
+
 ## [4.5.0](https://github.com/comfino/PrestaShop/tree/4.5.0) (2026-12-08)
 
 ### Added

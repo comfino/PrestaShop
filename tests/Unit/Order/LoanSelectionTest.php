@@ -91,7 +91,7 @@ class LoanSelectionTest extends TestCase
         $this->assertNull(LoanSelection::load($cookie, 7, 200000));
     }
 
-    public function testCartTotalIsInGrosze()
+    public function testCartTotalIsInMinorUnits()
     {
         $cart = new \Cart();
         $cart->orderTotal = 2299.995;

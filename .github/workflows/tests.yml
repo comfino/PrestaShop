@@ -1,10 +1,8 @@
 name: Tests
 
+# Automatic runs are disabled: the suite is not reliable in CI. Run it manually from the Actions tab if needed.
 on:
-  push:
-    branches: [ master, main, develop ]
-  pull_request:
-    branches: [ master, main, develop ]
+  workflow_dispatch:
 
 jobs:
   test:

@@ -291,18 +291,18 @@ abstract class Response
         return $this;
     }
 
-    /**
-     * @throws ResponseValidationError
-     * @param mixed[]|string|bool|null $deserializedResponseBody
-     */
-    abstract protected function processResponseBody($deserializedResponseBody): void;
-
     private function parseRetryAfterSeconds(): ?int
     {
         $retryAfter = $this->getHeader('Retry-After');
 
         return $retryAfter !== null && ctype_digit($retryAfter) ? (int) $retryAfter : null;
     }
+
+    /**
+     * @throws ResponseValidationError
+     * @param mixed[]|string|bool|null $deserializedResponseBody
+     */
+    abstract protected function processResponseBody($deserializedResponseBody): void;
 
     /**
      * @throws ResponseValidationError

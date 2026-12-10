@@ -32,9 +32,24 @@
 if (!class_exists('Module', false)) {
     class Module
     {
+        /** @var string[] Names of the modules reported as installed. */
+        public static $installedModules = [];
+        /** @var string[] Names of the modules reported as enabled. */
+        public static $enabledModules = [];
+
         public static function getInstanceByName($name)
         {
             return new Comfino();
+        }
+
+        public static function isInstalled($name)
+        {
+            return in_array($name, self::$installedModules, true);
+        }
+
+        public static function isEnabled($name)
+        {
+            return in_array($name, self::$enabledModules, true);
         }
     }
 }

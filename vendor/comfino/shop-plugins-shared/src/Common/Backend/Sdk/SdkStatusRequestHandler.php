@@ -62,7 +62,7 @@ final class SdkStatusRequestHandler
         }
 
         if ($report['state'] === self::STATE_FAILED) {
-            $this->monitor->reportFailure($report['asset'], $report['emergency'], $report['online']);
+            $this->monitor->reportFailure($report['asset'], $report['emergency'], $report['online'], $report['reason']);
         } else {
             $this->monitor->reportRecovery();
         }
@@ -71,7 +71,7 @@ final class SdkStatusRequestHandler
     }
 
     /**
-     * @return array{state: string, asset: int, emergency: bool, online: bool|null}|null
+     * @return array{state: string, asset: int, reason: string, emergency: bool, online: bool|null}|null
      */
     private function parseBody(string $body): ?array
     {
@@ -101,6 +101,14 @@ final class SdkStatusRequestHandler
             return null;
         }
 
+        $reason = $data['reason'] ?? SdkFailureReason::LOAD;
+
+        if ($state === self::STATE_RECOVERED) {
+            $reason = SdkFailureReason::LOAD;
+        } elseif (!is_string($reason) || !SdkFailureReason::isValid($reason)) {
+            return null;
+        }
+
         $online = $data['online'] ?? null;
         $emergency = $data['emergency'] ?? false;
 
@@ -108,7 +116,13 @@ final class SdkStatusRequestHandler
             return null;
         }
 
-        return ['state' => $state, 'asset' => $asset, 'emergency' => $emergency, 'online' => $online];
+        return [
+            'state' => $state,
+            'asset' => $asset,
+            'reason' => $reason,
+            'emergency' => $emergency,
+            'online' => $online,
+        ];
     }
 
     /**

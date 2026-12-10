@@ -44,12 +44,12 @@ final class AmountCheck
     /** Install-wide option: Unix time the check started (set by install and upgrade). */
     public const OPTION_SINCE = 'COMFINO_AMOUNT_CHECK_SINCE';
 
-    /** Allowed difference in grosze. */
+    /** Allowed difference in minor units. */
     public const TOLERANCE = 1;
 
     /**
-     * @param int|null $sentAmount Total sent at order creation (grosze), null when not recorded
-     * @param int $orderTotal Order total now (grosze)
+     * @param int|null $sentAmount Total sent at order creation (minor units), null when not recorded
+     * @param int $orderTotal Order total now (minor units)
      * @param int|null $notifiedAmount Order amount reported with the status update, null when absent
      * @param string|null $notifiedCurrency Currency reported with the status update, null when absent
      * @param string $orderCurrency ISO code of the order currency
@@ -119,9 +119,9 @@ final class AmountCheck
      */
     public static function getOrderMessage(?int $sent, int $total, ?int $notifiedAmount, string $currency, callable $translate): string
     {
-        $format = static function (?int $grosze) use ($currency, $translate): string {
-            return $grosze !== null
-                ? sprintf('%d.%02d %s', intdiv($grosze, 100), $grosze % 100, $currency)
+        $format = static function (?int $minorUnits) use ($currency, $translate): string {
+            return $minorUnits !== null
+                ? sprintf('%d.%02d %s', intdiv($minorUnits, 100), $minorUnits % 100, $currency)
                 : $translate('not recorded');
         };
 

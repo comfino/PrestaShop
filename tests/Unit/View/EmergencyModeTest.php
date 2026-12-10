@@ -159,6 +159,17 @@ class EmergencyModeTest extends TestCase
         $this->assertContains("credentials: 'same-origin'", $script);
     }
 
+    public function testFailuresAreReportedWithAReason()
+    {
+        $script = file_get_contents(self::ROOT . '/views/js/front/comfino-emergency.js');
+
+        $this->assertContains("const REASONS = ['load', 'stall', 'init', 'config'];", $script);
+        $this->assertContains('report.reason = reason;', $script);
+        // An SDK that loaded but could not start is told apart from a CDN outage by the SDK promise slot.
+        $this->assertContains("finish('init')", $script);
+        $this->assertNotRegExp('/\\bvar\\b/', file_get_contents(self::ROOT . '/views/js/front/comfino-emergency.min.js'));
+    }
+
     public function testAssetsAreAddedOnCheckoutAndProductPages()
     {
         $comfino = file_get_contents(self::ROOT . '/comfino.php');

@@ -120,7 +120,7 @@ final class LoanSelection
     }
 
     /**
-     * Cart total in grosze, computed the same way wherever a selection is stored or read back.
+     * Cart total in minor units, computed the same way wherever a selection is stored or read back.
      */
     public static function getCartTotal(\Cart $cart): int
     {
@@ -128,7 +128,7 @@ final class LoanSelection
     }
 
     /**
-     * @param int $cartTotal Server cart total in grosze at the time of the selection, never a value from the request
+     * @param int $cartTotal Server cart total in minor units at the time of the selection, never a value from the request
      */
     public static function store(\Cookie $cookie, int $cartId, string $loanType, int $loanTerm, int $cartTotal): void
     {
@@ -139,7 +139,7 @@ final class LoanSelection
     /**
      * A choice made for another cart total is not returned: it was an offer for a different amount.
      *
-     * @param int $cartTotal Current server cart total in grosze
+     * @param int $cartTotal Current server cart total in minor units
      *
      * @return array{0: string, 1: int}|null Raw [type, term] stored for this cart and total, not yet validated.
      */

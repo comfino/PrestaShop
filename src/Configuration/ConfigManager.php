@@ -1030,7 +1030,7 @@ final class ConfigManager
 
         return [
             'PRODUCT_ID' => $productData['product_id'],
-            // SDK expects the price as an integer in the smallest currency unit (grosze), not a PLN float.
+            // SDK expects the price as an integer in the smallest currency unit, not a PLN float.
             'PRODUCT_PRICE' => $productData['price'] === 'null'
                 ? 'null'
                 : (int) round(((float) $productData['price']) * 100),
@@ -1106,8 +1106,8 @@ final class ConfigManager
     }
 
     /**
-     * Cart of the current visitor for the uncached session endpoint: the total the shopper would pay now (grosze, the
-     * same definition as at checkout), the number of items and the items in a basic form (name, unit price in grosze,
+     * Cart of the current visitor for the uncached session endpoint: the total the shopper would pay now (minor units, the
+     * same definition as at checkout), the number of items and the items in a basic form (name, unit price in minor units,
      * quantity, category name). Empty when the visitor has no cart, or it is empty. Never part of the widget config
      * embedded in the page, which may be served from a full-page cache.
      *

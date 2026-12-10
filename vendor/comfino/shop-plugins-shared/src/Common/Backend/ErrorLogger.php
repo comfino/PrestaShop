@@ -160,6 +160,37 @@ final class ErrorLogger extends Logger
     }
 
     /**
+     * @param Client $apiClient
+     * @param string $logFilePath
+     * @param string $host
+     * @param string $platform
+     * @param string $modulePath
+     * @param array $environment
+     * @param string $pluginVersion
+     * @param string $platformVersion
+     * @param string $phpVersion
+     * @param ErrorMessageNormalizer $normalizer
+     * @param OutboundRequestQueue|null $outboundQueue
+     * @param SerializerInterface $serializer
+     */
+    private function __construct(Client $apiClient, string $logFilePath, string $host, string $platform, string $modulePath, array $environment, string $pluginVersion, string $platformVersion, string $phpVersion, ErrorMessageNormalizer $normalizer, ?OutboundRequestQueue $outboundQueue = null, ?SerializerInterface $serializer = null)
+    {
+        $serializer = $serializer ?? new Json();
+        $this->apiClient = $apiClient;
+        $this->logFilePath = $logFilePath;
+        $this->host = $host;
+        $this->platform = $platform;
+        $this->modulePath = $modulePath;
+        $this->environment = $environment;
+        $this->pluginVersion = $pluginVersion;
+        $this->platformVersion = $platformVersion;
+        $this->phpVersion = $phpVersion;
+        $this->normalizer = $normalizer;
+        $this->outboundQueue = $outboundQueue;
+        $this->serializer = $serializer;
+    }
+
+    /**
      * @return MonologLogger
      * @throws \Exception
      */
@@ -423,72 +454,6 @@ final class ErrorLogger extends Logger
         throw $exception;
     }
 
-    public function init(): void
-    {
-        if (getenv('COMFINO_DEV_ENV') === 'TRUE' && getenv('COMFINO_FORCE_ERRORS_HANDLING') !== 'TRUE') {
-            return;
-        }
-
-        static $initialized = false;
-
-        if (!$initialized) {
-            set_error_handler([$this, 'errorHandler'], self::CATCHED_ERRORS_MASK);
-            $this->previousExceptionHandler = set_exception_handler([$this, 'exceptionHandler']);
-            register_shutdown_function([$this, 'shutdown']);
-
-            $initialized = true;
-        }
-    }
-
-    public function shutdown(): void
-    {
-        if (($error = error_get_last()) !== null && ($error['type'] & self::CATCHED_ERRORS_MASK) && !$this->isRethrownExceptionError($error)) {
-            $errorLevel = $this->getErrorTypeName($error['type']);
-
-            $this->sendError(
-                ErrorCategory::from(ErrorCategory::PhpError),
-                $this->mapErrorSeverity($error['type']),
-                OperationContext::from(OperationContext::Unknown),
-                (string) $error['type'],
-                "Error $errorLevel in $error[file]:$error[line]: $error[message]"
-            );
-        }
-
-        restore_error_handler();
-        restore_exception_handler();
-    }
-
-    /**
-     * @param Client $apiClient
-     * @param string $logFilePath
-     * @param string $host
-     * @param string $platform
-     * @param string $modulePath
-     * @param array $environment
-     * @param string $pluginVersion
-     * @param string $platformVersion
-     * @param string $phpVersion
-     * @param ErrorMessageNormalizer $normalizer
-     * @param OutboundRequestQueue|null $outboundQueue
-     * @param SerializerInterface $serializer
-     */
-    private function __construct(Client $apiClient, string $logFilePath, string $host, string $platform, string $modulePath, array $environment, string $pluginVersion, string $platformVersion, string $phpVersion, ErrorMessageNormalizer $normalizer, ?OutboundRequestQueue $outboundQueue = null, ?SerializerInterface $serializer = null)
-    {
-        $serializer = $serializer ?? new Json();
-        $this->apiClient = $apiClient;
-        $this->logFilePath = $logFilePath;
-        $this->host = $host;
-        $this->platform = $platform;
-        $this->modulePath = $modulePath;
-        $this->environment = $environment;
-        $this->pluginVersion = $pluginVersion;
-        $this->platformVersion = $platformVersion;
-        $this->phpVersion = $phpVersion;
-        $this->normalizer = $normalizer;
-        $this->outboundQueue = $outboundQueue;
-        $this->serializer = $serializer;
-    }
-
     /**
      * @param array $error
      * @return bool
@@ -532,6 +497,41 @@ final class ErrorLogger extends Logger
     private static function normalizePath(string $path): string
     {
         return DIRECTORY_SEPARATOR === '/' ? $path : str_replace(DIRECTORY_SEPARATOR, '/', $path);
+    }
+
+    public function init(): void
+    {
+        if (getenv('COMFINO_DEV_ENV') === 'TRUE' && getenv('COMFINO_FORCE_ERRORS_HANDLING') !== 'TRUE') {
+            return;
+        }
+
+        static $initialized = false;
+
+        if (!$initialized) {
+            set_error_handler([$this, 'errorHandler'], self::CATCHED_ERRORS_MASK);
+            $this->previousExceptionHandler = set_exception_handler([$this, 'exceptionHandler']);
+            register_shutdown_function([$this, 'shutdown']);
+
+            $initialized = true;
+        }
+    }
+
+    public function shutdown(): void
+    {
+        if (($error = error_get_last()) !== null && ($error['type'] & self::CATCHED_ERRORS_MASK) && !$this->isRethrownExceptionError($error)) {
+            $errorLevel = $this->getErrorTypeName($error['type']);
+
+            $this->sendError(
+                ErrorCategory::from(ErrorCategory::PhpError),
+                $this->mapErrorSeverity($error['type']),
+                OperationContext::from(OperationContext::Unknown),
+                (string) $error['type'],
+                "Error $errorLevel in $error[file]:$error[line]: $error[message]"
+            );
+        }
+
+        restore_error_handler();
+        restore_exception_handler();
     }
 
     /**

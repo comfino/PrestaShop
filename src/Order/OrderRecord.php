@@ -84,10 +84,10 @@ final class OrderRecord
     }
 
     /**
-     * Stores the offer and the total (grosze) sent with the create-order request. A second save of the same order
+     * Stores the offer and the total (minor units) sent with the create-order request. A second save of the same order
      * replaces the first one and keeps the mismatch report mark.
      *
-     * @param int|null $loanAmount Total sent to ComfinoPay in grosze, null when not known
+     * @param int|null $loanAmount Total sent to ComfinoPay in minor units, null when not known
      */
     public static function save(int $orderId, string $loanType, int $loanTerm, ?int $loanAmount): bool
     {

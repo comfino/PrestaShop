@@ -55,6 +55,24 @@ class SunriseHttpClientAdapter implements HttpClientAdapterInterface
     }
 
     /**
+     * @param TimeoutConfig $timeoutConfig
+     * @return CurlClient
+     */
+    private function createClient(TimeoutConfig $timeoutConfig): CurlClient
+    {
+        $clientOptions = [
+            CURLOPT_CONNECTTIMEOUT => $timeoutConfig->connectionTimeout,
+            CURLOPT_TIMEOUT => $timeoutConfig->transferTimeout
+        ];
+
+        foreach ($this->curlOptions as $optionKey => $optionValue) {
+            $clientOptions[$optionKey] = $optionValue;
+        }
+
+        return new CurlClient($this->responseFactory, $clientOptions);
+    }
+
+    /**
      * @return CurlClient
      */
     public function getUnderlyingClient(): CurlClient
@@ -74,23 +92,5 @@ class SunriseHttpClientAdapter implements HttpClientAdapterInterface
         if ($timeoutConfig !== null) {
             $this->client = $this->createClient($timeoutConfig);
         }
-    }
-
-    /**
-     * @param TimeoutConfig $timeoutConfig
-     * @return CurlClient
-     */
-    private function createClient(TimeoutConfig $timeoutConfig): CurlClient
-    {
-        $clientOptions = [
-            CURLOPT_CONNECTTIMEOUT => $timeoutConfig->connectionTimeout,
-            CURLOPT_TIMEOUT => $timeoutConfig->transferTimeout
-        ];
-
-        foreach ($this->curlOptions as $optionKey => $optionValue) {
-            $clientOptions[$optionKey] = $optionValue;
-        }
-
-        return new CurlClient($this->responseFactory, $clientOptions);
     }
 }

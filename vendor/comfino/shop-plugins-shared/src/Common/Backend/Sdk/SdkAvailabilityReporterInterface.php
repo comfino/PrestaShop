@@ -12,8 +12,25 @@ interface SdkAvailabilityReporterInterface
      * @param int $failures
      * @param bool $emergency
      * @param bool|null $online
+     * @param string $reason
      */
-    public function reportUnavailable($since, $asset, $failures, $emergency, $online): void;
+    public function reportUnavailable(
+        $since,
+        $asset,
+        $failures,
+        $emergency,
+        $online,
+        $reason = SdkFailureReason::LOAD
+    ): void;
+
+    /**
+     * @param int $since
+     * @param int $asset
+     * @param int $failures
+     * @param bool $emergency
+     * @param bool|null $online
+     */
+    public function reportUrlRefused($since, $asset, $failures, $emergency, $online): void;
 
     /**
      * @param int $since

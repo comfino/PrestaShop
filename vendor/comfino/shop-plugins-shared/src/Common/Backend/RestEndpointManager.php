@@ -137,6 +137,36 @@ final class RestEndpointManager
     protected $apiKeys;
 
     /**
+     * @param string[] $apiKeys
+     */
+    private function __construct(
+        string $platformName,
+        string $platformVersion,
+        string $pluginVersion,
+        array $apiKeys,
+        ServerRequestFactoryInterface $serverRequestFactory,
+        StreamFactoryInterface $streamFactory,
+        UriFactoryInterface $uriFactory,
+        ResponseFactoryInterface $responseFactory,
+        SerializerInterface $serializer
+    ) {
+        $this->platformName = $platformName;
+        $this->platformVersion = $platformVersion;
+        $this->pluginVersion = $pluginVersion;
+        $this->serverRequestFactory = $serverRequestFactory;
+        $this->streamFactory = $streamFactory;
+        $this->uriFactory = $uriFactory;
+        $this->responseFactory = $responseFactory;
+        $this->serializer = $serializer;
+        $this->apiKeys = array_values(array_unique(array_filter(
+            $apiKeys,
+            static function ($apiKey) {
+                return is_string($apiKey) && strlen(trim($apiKey)) >= self::MIN_API_KEY_LENGTH;
+            }
+        )));
+    }
+
+    /**
      * @param RestEndpointInterface $endpoint
      */
     public function registerEndpoint(RestEndpointInterface $endpoint): void
@@ -176,6 +206,11 @@ final class RestEndpointManager
     public function getReceivedCrSignatureFingerprint(): ?string
     {
         return $this->crSignature !== null ? self::fingerprint($this->crSignature) : null;
+    }
+
+    private static function fingerprint(string $value): string
+    {
+        return substr(hash('sha256', $value), 0, 12);
     }
 
     /**
@@ -441,40 +476,5 @@ final class RestEndpointManager
         }
 
         return $response;
-    }
-
-    /**
-     * @param string[] $apiKeys
-     */
-    private function __construct(
-        string $platformName,
-        string $platformVersion,
-        string $pluginVersion,
-        array $apiKeys,
-        ServerRequestFactoryInterface $serverRequestFactory,
-        StreamFactoryInterface $streamFactory,
-        UriFactoryInterface $uriFactory,
-        ResponseFactoryInterface $responseFactory,
-        SerializerInterface $serializer
-    ) {
-        $this->platformName = $platformName;
-        $this->platformVersion = $platformVersion;
-        $this->pluginVersion = $pluginVersion;
-        $this->serverRequestFactory = $serverRequestFactory;
-        $this->streamFactory = $streamFactory;
-        $this->uriFactory = $uriFactory;
-        $this->responseFactory = $responseFactory;
-        $this->serializer = $serializer;
-        $this->apiKeys = array_values(array_unique(array_filter(
-            $apiKeys,
-            static function ($apiKey) {
-                return is_string($apiKey) && strlen(trim($apiKey)) >= self::MIN_API_KEY_LENGTH;
-            }
-        )));
-    }
-
-    private static function fingerprint(string $value): string
-    {
-        return substr(hash('sha256', $value), 0, 12);
     }
 }

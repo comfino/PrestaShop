@@ -58,6 +58,9 @@ final class QueueBootstrap
     private static $storage;
     /** Items sent by the drain at the end of a request that stored an error report. */
     public const SHUTDOWN_DRAIN_BATCH_SIZE = 5;
+    /** Seconds between two looks at the queue by ordinary shop requests (see scheduleTrafficDrain()). */
+    public const TRAFFIC_LOOK_INTERVAL = 60;
+    private const TRAFFIC_LOOK_CACHE_KEY = 'outbound_queue_traffic_look';
 
     /** @var OutboundRequestQueue|null */
     private static $outboundQueue;
@@ -134,6 +137,34 @@ final class QueueBootstrap
         self::$drainScheduled = true;
 
         register_shutdown_function([self::class, 'drainAtShutdown']);
+    }
+
+    /**
+     * Lets an ordinary shop request send the waiting queue at its end, so cancellations and reports that waited out a
+     * ComfinoPay outage go out without the cron task: at most one look at the queue per interval, a drain only when
+     * requests are waiting, and the drain keeps its cooldown after a failed attempt. Never throws.
+     */
+    public static function scheduleTrafficDrain(): void
+    {
+        if (self::$drainScheduled || !ConfigManager::isRetryQueueEnabled() || !ConfigManager::hasApiKey()) {
+            return;
+        }
+
+        (new TrafficDrainGate(
+            static function (): bool {
+                if (CacheManager::get(self::TRAFFIC_LOOK_CACHE_KEY) !== null) {
+                    return false;
+                }
+
+                CacheManager::set(self::TRAFFIC_LOOK_CACHE_KEY, time(), self::TRAFFIC_LOOK_INTERVAL);
+
+                return true;
+            },
+            static function (): ?int {
+                return self::getPendingCount();
+            },
+            [self::class, 'scheduleDrainAtShutdown']
+        ))->run();
     }
 
     /**
