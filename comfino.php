@@ -264,6 +264,9 @@ class Comfino extends PaymentModule
             $this->displayNotificationsPs16();
         }
 
+        // Sends cancellations and reports that waited out a ComfinoPay outage; needs no cron task.
+        Comfino\Queue\QueueBootstrap::scheduleTrafficDrain();
+
         if (empty($controller = $this->detectController())) {
             return;
         }
@@ -437,6 +440,8 @@ class Comfino extends PaymentModule
      */
     public function hookDisplayBackOfficeHeader(array $params)
     {
+        Comfino\Queue\QueueBootstrap::scheduleTrafficDrain();
+
         if (Tools::getValue('controller') !== 'AdminDashboard') {
             return '';
         }
