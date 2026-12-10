@@ -142,9 +142,7 @@ final class OrderManager
         $deliveryTaxValue = $deliveryCost > 0 ? 0 : null;
         $deliveryTaxRate = null;
 
-        if (\Validate::isLoadedObject($carrier = new \Carrier($cart->id_carrier))
-            && \Carrier::getIdTaxRulesGroupByIdCarrier($cart->id_carrier) !== 0
-        ) {
+        if (\Carrier::getIdTaxRulesGroupByIdCarrier($cart->id_carrier) !== 0 && \Validate::isLoadedObject($carrier = new \Carrier($cart->id_carrier))) {
             $addresses = $cart->getAddressCollection();
             $deliveryAddress = $addresses[$cart->id_address_delivery] ?? null;
             $billingAddress = $addresses[$cart->id_address_invoice] ?? null;
@@ -196,10 +194,7 @@ final class OrderManager
         $totalValue = (int) round(round((float) $order->total_paid_tax_incl, 2) * 100);
 
         if ($totalValue <= 0) {
-            $totalValue = (int) round(round(
-                $order->getTotalProductsWithTaxes() + (float) $order->total_shipping_tax_incl,
-                2
-            ) * 100);
+            $totalValue = (int) round(round($order->getTotalProductsWithTaxes() + (float) $order->total_shipping_tax_incl, 2) * 100);
         }
 
         $totalNetValue = (int) round(round($order->getTotalProductsWithoutTaxes(), 2) * 100);

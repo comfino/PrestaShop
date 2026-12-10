@@ -475,7 +475,7 @@ final class Main
                 return COMFINO_PS_17 ? [] : '';
             }
 
-            $loanAmount = $shopCart !== null ? $shopCart->getTotalValue() : (int) round($cart->getOrderTotal() * 100);
+            $loanAmount = ($shopCart !== null ? $shopCart->getTotalValue() : (int) round($cart->getOrderTotal() * 100));
         } catch (\Throwable $e) {
             FrontendManager::processError('Paywall rendering error', $e, null, null, null, '[ERROR]', OperationContext::PaywallRendering);
 
