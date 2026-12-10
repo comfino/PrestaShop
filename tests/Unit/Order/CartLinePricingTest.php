@@ -40,7 +40,7 @@ class CartLinePricingTest extends TestCase
         $this->assertSame([6150, 5000, 1150], OrderManager::getLinePrices($row));
     }
 
-    public function testUnitPriceThatDoesNotDivideEvenlyStaysWithinHalfAGroszPerUnit()
+    public function testUnitPriceThatDoesNotDivideEvenlyStaysWithinHalfAMinorUnitPerUnit()
     {
         $row = ['cart_quantity' => 3, 'total_wt' => 10.00, 'total' => 8.13];
 

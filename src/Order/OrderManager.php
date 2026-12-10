@@ -249,7 +249,7 @@ final class OrderManager
     }
 
     /**
-     * Prices of one cart or order line per unit, in grosze: gross, net and tax.
+     * Prices of one cart or order line per unit, in minor units: gross, net and tax.
      *
      * The line values already carry the product combination, the quantity discounts and the specific prices that
      * PrestaShop applied to the line: `total_wt` / `total` on cart rows, `total_price_tax_incl` /

@@ -190,7 +190,7 @@ class StatusAdapter implements OrderStatusAdapterInterface, OrderSnapshotProvide
 
         return new OrderSnapshot(
             $cart,
-            self::toGrosze($order->total_paid),
+            self::toMinorUnits($order->total_paid),
             (string) $currency->iso_code,
             $record !== null && $record['loan_type'] !== '' ? $record['loan_type'] : null,
             $record !== null && $record['loan_term'] > 0 ? $record['loan_term'] : null,
@@ -251,7 +251,7 @@ class StatusAdapter implements OrderStatusAdapterInterface, OrderSnapshotProvide
         $record = OrderRecord::get((int) $order->id);
         $notification = StatusApplicationContext::forScope(ConfigManager::getCurrentScope())->getNotificationData();
         $currency = (string) (new \Currency((int) $order->id_currency))->iso_code;
-        $total = self::toGrosze($order->total_paid);
+        $total = self::toMinorUnits($order->total_paid);
         $checkSince = (int) \Configuration::getGlobalValue(AmountCheck::OPTION_SINCE);
         $placedAt = strtotime((string) $order->date_add);
 
@@ -348,7 +348,7 @@ class StatusAdapter implements OrderStatusAdapterInterface, OrderSnapshotProvide
     /**
      * @param float|string|int $amount
      */
-    private static function toGrosze($amount): int
+    private static function toMinorUnits($amount): int
     {
         return (int) round(round((float) $amount, 2) * 100);
     }

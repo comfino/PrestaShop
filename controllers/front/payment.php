@@ -556,7 +556,7 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
      * Offers for the cart amount, reduced to type and terms (LoanSelection::normalizeOffers()) and cached for a few
      * minutes per amount, product type filter and term limits, so a retried order does not ask the API again.
      *
-     * @param int $loanAmount Cart total in grosze
+     * @param int $loanAmount Cart total in minor units
      * @param string[]|null $allowedProductTypes
      *
      * @return array<int, array{type: string, loanTerm: int, terms: int[]}>|null Null when the API could not be asked

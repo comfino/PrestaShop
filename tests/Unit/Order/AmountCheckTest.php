@@ -30,7 +30,7 @@ class AmountCheckTest extends TestCase
         $this->assertSame(['ok' => true, 'checked' => true], AmountCheck::evaluate(12345, 12345, 12345, 'PLN', 'PLN', true, true));
     }
 
-    public function testOneGroszToleranceIsAllowed()
+    public function testOneMinorUnitToleranceIsAllowed()
     {
         $this->assertTrue(AmountCheck::evaluate(12346, 12345, null, null, 'PLN', true, true)['ok']);
         $this->assertFalse(AmountCheck::evaluate(12347, 12345, null, null, 'PLN', true, true)['ok']);
