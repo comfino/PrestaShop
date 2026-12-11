@@ -182,6 +182,16 @@ class LoanSelectionTest extends TestCase
         ];
     }
 
+    public function testRestoredSelectionIsNotAReplacement()
+    {
+        $used = ['CONVENIENT_INSTALLMENTS', 36];
+
+        $this->assertFalse(LoanSelection::differsFromRequested(['CONVENIENT_INSTALLMENTS', 36], $used));
+        $this->assertTrue(LoanSelection::differsFromRequested(['CONVENIENT_INSTALLMENTS', 40], $used));
+        $this->assertTrue(LoanSelection::differsFromRequested(['PAY_LATER', 36], $used));
+        $this->assertTrue(LoanSelection::differsFromRequested(null, $used));
+    }
+
     public function testTamperedCookieYieldsNothingUsable()
     {
         $cookie = new \Cookie();
@@ -280,6 +290,8 @@ class LoanSelectionTest extends TestCase
                 ['selection' => $conv36, 'requested' => $conv36, 'reason' => LoanSelection::REASON_RECOVERED, 'source' => 'stored']],
             'nothing posted: stored term no longer offered' => [null, ['CONVENIENT_INSTALLMENTS', 48], true,
                 ['selection' => $conv36, 'requested' => ['CONVENIENT_INSTALLMENTS', 48], 'reason' => LoanSelection::REASON_TERM_NOT_OFFERED, 'source' => 'stored']],
+            'nothing posted: stored type no longer offered, default with the previous choice shown' => [null, ['LEASING', 24], true,
+                ['selection' => $default, 'requested' => ['LEASING', 24], 'reason' => LoanSelection::REASON_TYPE_NOT_OFFERED, 'source' => 'default']],
             'nothing usable: default' => [null, null, true,
                 ['selection' => $default, 'requested' => null, 'reason' => LoanSelection::REASON_DEFAULTED, 'source' => 'default']],
             'API unavailable: posted kept as it is' => [['CONVENIENT_INSTALLMENTS', 40], null, false,
@@ -321,8 +333,25 @@ class LoanSelectionTest extends TestCase
         $this->assertContains("\$sdkUnavailable = Tools::getValue('comfino_sdk_unavailable') === '1';", $controller);
         $this->assertContains('$sdkEmergency = $sdkUnavailable && !$directRedirect;', $controller);
         $this->assertRegExp('/if \(\$sdkEmergency\) \{\s*\$postedSelection = null;\s*\$storedSelection = null;/', $controller);
-        $this->assertRegExp('/\$substitutionReason = LoanSelection::REASON_SDK_UNAVAILABLE;\s*LoanSelection::reportNotPosted\(LoanSelection::CODE_SDK_UNAVAILABLE/', $controller);
+        $this->assertRegExp('/\$substitutionReason = LoanSelection::REASON_SDK_UNAVAILABLE;\s*\$notPostedReport = \[LoanSelection::CODE_SDK_UNAVAILABLE,/', $controller);
         $this->assertContains("&& !\$directRedirect && !\$sdkEmergency) {", $controller);
+    }
+
+    /**
+     * The not-posted report is sent once, and only after ComfinoPay accepted the order and its application URL: a
+     * checkout that fails validation or the API call and is submitted again must not be counted twice.
+     */
+    public function testPaymentControllerReportsTheMissingSelectionOnlyAfterTheOrderIsAccepted()
+    {
+        $controller = file_get_contents(__DIR__ . '/../../../controllers/front/payment.php');
+
+        $this->assertSame(1, substr_count($controller, 'LoanSelection::reportNotPosted('));
+
+        $reportedAt = strpos($controller, 'LoanSelection::reportNotPosted(');
+
+        $this->assertGreaterThan(strpos($controller, 'ApiClient::getInstance()->createOrder($order)'), $reportedAt);
+        $this->assertGreaterThan(strpos($controller, 'if (!$this->isAllowedApplicationUrl($applicationUrl)) {'), $reportedAt);
+        $this->assertLessThan(strpos($controller, 'Tools::redirect($applicationUrl);'), $reportedAt);
     }
 
     public function testEmergencyResolutionIsTheDefaultOffer()

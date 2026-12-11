@@ -323,10 +323,22 @@ final class LoanSelection
 
         return [
             'selection' => $defaultProduct !== null ? [(string) $defaultProduct->type, (int) $defaultProduct->loanTerm] : null,
-            'requested' => $posted,
-            'reason' => $posted !== null ? self::REASON_TYPE_NOT_OFFERED : self::REASON_DEFAULTED,
+            'requested' => $posted ?? $stored,
+            'reason' => $posted !== null || $stored !== null ? self::REASON_TYPE_NOT_OFFERED : self::REASON_DEFAULTED,
             'source' => 'default',
         ];
+    }
+
+    /**
+     * Tells whether the offer sent to ComfinoPay differs from what the shopper's checkout submitted. A selection that
+     * was restored from the stored choice is the same offer, so it needs no order message.
+     *
+     * @param array{0: string, 1: int}|null $requested What the checkout submitted (null when nothing usable arrived)
+     * @param array{0: string, 1: int} $used What was sent to ComfinoPay
+     */
+    public static function differsFromRequested(?array $requested, array $used): bool
+    {
+        return $requested === null || (string) $requested[0] !== (string) $used[0] || (int) $requested[1] !== (int) $used[1];
     }
 
     /**
@@ -350,7 +362,7 @@ final class LoanSelection
         ];
 
         return sprintf(
-            $translate('ComfinoPay: the financing offer was changed before the order was sent. Selected: %s. Used: %s. %s'),
+            $translate('ComfinoPay: the offer sent with the order differs from the shopper\'s selection. Selected: %s. Used: %s. %s'),
             $requested !== null ? sprintf($offerText, $requested[0], $requested[1]) : $translate('none'),
             sprintf($offerText, $used[0], $used[1]),
             $translate($reasons[$reason] ?? $reasons[self::REASON_DEFAULTED])

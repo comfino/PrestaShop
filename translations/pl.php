@@ -271,9 +271,9 @@ $_MODULE['<{comfino}prestashop>allowed-products-config_0599989ebc810cb680ef08280
 $_MODULE['<{comfino}prestashop>allowed-products-config_af605ea55ee39e54c444f217e346048f'] = 'Bez limitu';
 $_MODULE['<{comfino}prestashop>allowed-products-config_ada1df8bdaa12b3abe07059ae2e162c3'] = 'np. 6,12,24,36';
 $_MODULE['<{comfino}prestashop>allowed-products-config_04058bd5bfc1f103133f3c1f5a1a35c3'] = 'Pozostaw pola puste, aby nie ograniczać okresu spłaty dla danego typu produktu. "Wybrane okresy" mają pierwszeństwo przed okresem minimalnym i maksymalnym, gdy ustawiono oba.';
-$_MODULE['<{comfino}prestashop>comfino_6099d9749b031880d2f8588ac4c716f0'] = '%s, %d mies.';
+$_MODULE['<{comfino}prestashop>comfino_6099d9749b031880d2f8588ac4c716f0'] = '%s (%d mies.)';
 $_MODULE['<{comfino}prestashop>comfino_334c4a4c42fdb79d7ebc3e73b517e6f8'] = 'brak';
-$_MODULE['<{comfino}prestashop>comfino_a3190e17e15125f30c789f0d1dce5976'] = 'ComfinoPay: oferta finansowania została zmieniona przed wysłaniem zamówienia. Wybrana: %s. Użyta: %s. %s';
+$_MODULE['<{comfino}prestashop>comfino_1d38adf02991cd69bff4112265ad28a9'] = 'ComfinoPay: oferta wysłana wraz z zamówieniem różni się od wyboru klienta. Wybrana: %s. Użyta: %s. %s';
 $_MODULE['<{comfino}prestashop>comfino_565f2e8340f262e5e5052783693105f6'] = 'Wybrany okres spłaty nie jest oferowany dla kwoty zamówienia, dlatego użyto najbliższego oferowanego okresu.';
 $_MODULE['<{comfino}prestashop>comfino_db9c54245a351b42db69a76fb7a53b18'] = 'Wybrany rodzaj finansowania nie jest oferowany dla kwoty zamówienia, dlatego użyto innej oferty.';
 $_MODULE['<{comfino}prestashop>comfino_7a1e713672b76c877ce2e3823283ace6'] = 'Wybór nie dotarł razem z zamówieniem, dlatego użyto wcześniejszego wyboru klienta.';

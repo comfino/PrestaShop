@@ -1,3 +1,7 @@
+4.5.2
+ - The private order note about a changed financing offer is no longer added when the offer sent to ComfinoPay is the same as the shopper's choice. When the offers differ, the note names the shopper's previous choice, including a choice that is no longer available for the order amount, and the offer that was used instead.
+ - A checkout submitted without the selected financing offer is reported only once the order was accepted, so a checkout submitted again after an error is not counted twice. The note and report about differing amounts show the amount reported by ComfinoPay in its own currency. Polish order note: the repayment period is shown in brackets, without a doubled full stop.
+
 4.5.1
  - Reports about the payment window failing to load now say why it failed (file not delivered, timeout, start-up failure, refused script address); only files not delivered count as a ComfinoPay CDN outage.
  - Waiting cancellations and error reports are now also sent on an ordinary shop visit once ComfinoPay answers again (checked at most once a minute), so they no longer depend on the cron task. The shop environment report says whether the Cron tasks manager module is installed and enabled.

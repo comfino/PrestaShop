@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.5.2](https://github.com/comfino/PrestaShop/tree/4.5.2) (2026-12-11)
+
+### Fixed
+- The private order note about a changed financing offer is no longer added when the offer sent to ComfinoPay is the same as the shopper's choice (for example when the choice reached the order from the earlier selection instead of the checkout form).
+- When the offers do differ, the note names the shopper's previous choice, including a choice that is no longer available for the order amount, and the offer that was used instead. The note wording was clarified.
+- A checkout submitted without the selected financing offer is reported to ComfinoPay only once the order was accepted, so a checkout that failed and was submitted again is no longer counted twice.
+- The order note and the report about differing amounts show the amount reported by ComfinoPay in the currency of the status update, so a currency mismatch is visible.
+- Polish order note: the repayment period of an offer is shown in brackets ("INSTALLMENTS_ZERO_PERCENT (12 mies.)"), without a doubled full stop.
+
 ## [4.5.1](https://github.com/comfino/PrestaShop/tree/4.5.1) (2026-12-10)
 
 ### Added

@@ -81,12 +81,12 @@ class AmountCheckTest extends TestCase
     public function testReportMessageHasTheAgreedFormat()
     {
         $this->assertSame(
-            'externalId=ABC123; sent=10000; total=12000; orderAmount=none; currency=PLN',
+            'externalId=ABC123; sent=10000; total=12000; orderAmount=none; currency=PLN; notifiedCurrency=none',
             AmountCheck::getReportMessage('ABC123', 10000, 12000, null, 'PLN')
         );
         $this->assertSame(
-            'externalId=7; sent=none; total=12000; orderAmount=9000; currency=PLN',
-            AmountCheck::getReportMessage('7', null, 12000, 9000, 'PLN')
+            'externalId=7; sent=none; total=12000; orderAmount=9000; currency=PLN; notifiedCurrency=EUR',
+            AmountCheck::getReportMessage('7', null, 12000, 9000, 'PLN', 'EUR')
         );
     }
 
@@ -99,5 +99,17 @@ class AmountCheckTest extends TestCase
         $this->assertContains('100.00 PLN', $message);
         $this->assertContains('120.05 PLN', $message);
         $this->assertContains('n/a', $message);
+    }
+
+    public function testOrderMessageShowsTheReportedAmountInTheNotifiedCurrency()
+    {
+        $translate = static function ($text) {
+            return $text;
+        };
+
+        $message = AmountCheck::getOrderMessage(10000, 10000, 10000, 'PLN', $translate, 'eur');
+
+        $this->assertContains('Amount sent to ComfinoPay: 100.00 PLN', $message);
+        $this->assertContains('Amount reported by ComfinoPay: 100.00 EUR', $message);
     }
 }

@@ -101,35 +101,58 @@ final class AmountCheck
 
     /**
      * Report message: amounts only, no customer data.
+     *
+     * @param string $currency ISO code of the order currency
+     * @param string|null $notifiedCurrency Currency reported with the status update, null when absent
      */
-    public static function getReportMessage(string $externalId, ?int $sent, int $total, ?int $notifiedAmount, string $currency): string
-    {
+    public static function getReportMessage(
+        string $externalId,
+        ?int $sent,
+        int $total,
+        ?int $notifiedAmount,
+        string $currency,
+        ?string $notifiedCurrency = null
+    ): string {
         return sprintf(
-            'externalId=%s; sent=%s; total=%d; orderAmount=%s; currency=%s',
+            'externalId=%s; sent=%s; total=%d; orderAmount=%s; currency=%s; notifiedCurrency=%s',
             $externalId,
             $sent !== null ? (string) $sent : 'none',
             $total,
             $notifiedAmount !== null ? (string) $notifiedAmount : 'none',
-            $currency
+            $currency,
+            $notifiedCurrency !== null && $notifiedCurrency !== '' ? $notifiedCurrency : 'none'
         );
     }
 
     /**
-     * Private order message for the merchant.
+     * Private order message for the merchant. The amount reported by ComfinoPay is shown in the currency of the
+     * notification, so a currency mismatch is visible.
+     *
+     * @param string $currency ISO code of the order currency
+     * @param string|null $notifiedCurrency Currency reported with the status update, null when absent
      */
-    public static function getOrderMessage(?int $sent, int $total, ?int $notifiedAmount, string $currency, callable $translate): string
-    {
-        $format = static function (?int $minorUnits) use ($currency, $translate): string {
+    public static function getOrderMessage(
+        ?int $sent,
+        int $total,
+        ?int $notifiedAmount,
+        string $currency,
+        callable $translate,
+        ?string $notifiedCurrency = null
+    ): string {
+        $format = static function (?int $minorUnits, string $currencyCode) use ($translate): string {
             return $minorUnits !== null
-                ? sprintf('%d.%02d %s', intdiv($minorUnits, 100), $minorUnits % 100, $currency)
+                ? sprintf('%d.%02d %s', intdiv($minorUnits, 100), $minorUnits % 100, $currencyCode)
                 : $translate('not recorded');
         };
 
         return sprintf(
             $translate('ComfinoPay: the order was not marked as paid because the amounts differ. Amount sent to ComfinoPay: %s. Order amount now: %s. Amount reported by ComfinoPay: %s. Check the order before shipping it.'),
-            $format($sent),
-            $format($total),
-            $format($notifiedAmount)
+            $format($sent, $currency),
+            $format($total, $currency),
+            $format(
+                $notifiedAmount,
+                $notifiedCurrency !== null && $notifiedCurrency !== '' ? strtoupper($notifiedCurrency) : $currency
+            )
         );
     }
 }

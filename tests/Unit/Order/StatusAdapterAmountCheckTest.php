@@ -77,7 +77,7 @@ class StatusAdapterAmountCheckTest extends TestCase
         $this->assertSame(5, \Message::$added[0]['id_order']);
         $this->assertCount(1, $this->reports);
         $this->assertSame(AmountCheck::REPORT_CODE, $this->reports[0][0]);
-        $this->assertSame('externalId=XKTARQXWV; sent=10000; total=12000; orderAmount=none; currency=PLN', $this->reports[0][1]);
+        $this->assertSame('externalId=XKTARQXWV; sent=10000; total=12000; orderAmount=none; currency=PLN; notifiedCurrency=none', $this->reports[0][1]);
         $this->assertContains(
             'UPDATE `ps_comfino_order` SET `amount_mismatch_reported_at`',
             implode("\n", \Db::$executed)
@@ -102,7 +102,21 @@ class StatusAdapterAmountCheckTest extends TestCase
 
         $this->assertStateUnchanged();
         $this->assertCount(1, $this->reports);
-        $this->assertSame('externalId=XKTARQXWV; sent=12000; total=12000; orderAmount=9000; currency=PLN', $this->reports[0][1]);
+        $this->assertSame('externalId=XKTARQXWV; sent=12000; total=12000; orderAmount=9000; currency=PLN; notifiedCurrency=PLN', $this->reports[0][1]);
+    }
+
+    public function testCurrencyMismatchShowsTheReportedAmountInItsOwnCurrency()
+    {
+        $this->accept(new StatusNotificationData(12000, null, 12000, 12, 'INSTALLMENTS_ZERO_PERCENT', 'EUR'));
+
+        $this->assertStateUnchanged();
+        $this->assertCount(1, \Message::$added);
+        $this->assertContains('120.00 EUR', \Message::$added[0]['message']);
+        $this->assertCount(1, $this->reports);
+        $this->assertSame(
+            'externalId=XKTARQXWV; sent=12000; total=12000; orderAmount=12000; currency=PLN; notifiedCurrency=EUR',
+            $this->reports[0][1]
+        );
     }
 
     public function testOrderBeforeTheCheckWithoutARecordIsNotBlocked()
@@ -124,7 +138,7 @@ class StatusAdapterAmountCheckTest extends TestCase
         $this->accept();
 
         $this->assertCount(1, $this->reports);
-        $this->assertSame('externalId=XKTARQXWV; sent=none; total=12000; orderAmount=none; currency=PLN', $this->reports[0][1]);
+        $this->assertSame('externalId=XKTARQXWV; sent=none; total=12000; orderAmount=none; currency=PLN; notifiedCurrency=none', $this->reports[0][1]);
     }
 
     public function testSnapshotCarriesTheCartTotalsAndTheStoredOffer()

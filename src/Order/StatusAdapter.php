@@ -255,11 +255,13 @@ class StatusAdapter implements OrderStatusAdapterInterface, OrderSnapshotProvide
         $checkSince = (int) \Configuration::getGlobalValue(AmountCheck::OPTION_SINCE);
         $placedAt = strtotime((string) $order->date_add);
 
+        $notifiedCurrency = $notification !== null ? $notification->currency : null;
+
         $result = AmountCheck::evaluate(
             $record['loan_amount'] ?? null,
             $total,
             $notification !== null ? $notification->orderAmount : null,
-            $notification !== null ? $notification->currency : null,
+            $notifiedCurrency,
             $currency,
             $checkSince > 0 && $placedAt !== false && $placedAt >= $checkSince,
             $checkSince > 0
@@ -278,6 +280,8 @@ class StatusAdapter implements OrderStatusAdapterInterface, OrderSnapshotProvide
             'sent' => $record['loan_amount'] ?? null,
             'total' => $total,
             'orderAmount' => $notification !== null ? $notification->orderAmount : null,
+            'currency' => $currency,
+            'notifiedCurrency' => $notifiedCurrency,
         ]);
 
         if ($record === null) {
@@ -292,7 +296,8 @@ class StatusAdapter implements OrderStatusAdapterInterface, OrderSnapshotProvide
                 $total,
                 $notification !== null ? $notification->orderAmount : null,
                 $currency,
-                $this->translate ?? [Main::class, 'translate']
+                $this->translate ?? [Main::class, 'translate'],
+                $notifiedCurrency
             ));
 
             $this->reportMismatch($order, $record['loan_amount'], $total, $notification, $currency);
@@ -324,7 +329,8 @@ class StatusAdapter implements OrderStatusAdapterInterface, OrderSnapshotProvide
             $sent,
             $total,
             $notification !== null ? $notification->orderAmount : null,
-            $currency
+            $currency,
+            $notification !== null ? $notification->currency : null
         );
 
         try {

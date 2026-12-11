@@ -245,10 +245,14 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
         $requestedSelection = $resolution['requested'];
         $substitutionReason = $resolution['reason'];
 
+        /* The not-posted report is sent only once ComfinoPay accepted the order: a checkout that fails (validation,
+           API error) and is submitted again must not be counted twice. */
+        $notPostedReport = null;
+
         if ($sdkEmergency) {
             $substitutionReason = LoanSelection::REASON_SDK_UNAVAILABLE;
 
-            LoanSelection::reportNotPosted(LoanSelection::CODE_SDK_UNAVAILABLE, ['comfino_loan_type', 'comfino_loan_term']);
+            $notPostedReport = [LoanSelection::CODE_SDK_UNAVAILABLE, ['comfino_loan_type', 'comfino_loan_term']];
         }
 
         /* Not reported in direct redirect mode: it renders no paywall and fires no selection event, so the default
@@ -267,17 +271,21 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
                 }
             }
 
-            LoanSelection::reportNotPosted(
+            $notPostedReport = [
                 $resolution['source'] === 'stored' ? LoanSelection::CODE_RECOVERED : LoanSelection::CODE_DEFAULTED,
-                $missingFields
-            );
+                $missingFields,
+            ];
         }
 
         /* Recorded as a private message on the order. Direct redirect mode has no selection to replace, so its default
-           offer is not a replacement. */
+           offer is not a replacement, and a selection restored from the stored choice is the same offer (it is still
+           reported, as the checkout did not post it). */
         $orderMessage = null;
 
-        if ($substitutionReason !== null && !($directRedirect && $postedSelection === null)) {
+        if ($substitutionReason !== null &&
+            !($directRedirect && $postedSelection === null) &&
+            LoanSelection::differsFromRequested($requestedSelection, $selection)
+        ) {
             $orderMessage = LoanSelection::getSubstitutionMessage(
                 $requestedSelection,
                 $selection,
@@ -431,6 +439,10 @@ class ComfinoPaymentModuleFrontController extends ModuleFrontController
 
             // The order is created: the next checkout starts a new journey (own trackId).
             ApiClient::releaseCheckoutTrackId();
+
+            if ($notPostedReport !== null) {
+                LoanSelection::reportNotPosted($notPostedReport[0], $notPostedReport[1]);
+            }
 
             Tools::redirect($applicationUrl);
         } catch (Throwable $e) {
