@@ -1,6 +1,6 @@
 # Changelog
 
-## [4.5.3](https://github.com/comfino/PrestaShop/tree/4.5.3) (2026-12-11)
+## [4.5.3](https://github.com/comfino/PrestaShop/tree/4.5.3) (2026-12-14)
 
 ### Fixed
 - An uncaught error "strncmp(): Argument #2 must be of type string, int given" on requests carrying a numeric server variable name (bundled HTTP request library).
