@@ -1,3 +1,6 @@
+4.5.3
+ - An uncaught error "strncmp(): Argument #2 must be of type string, int given" on requests carrying a numeric server variable name (bundled HTTP request library).
+
 4.5.2
  - The private order note about a changed financing offer is no longer added when the offer sent to ComfinoPay is the same as the shopper's choice. When the offers differ, the note names the shopper's previous choice, including a choice that is no longer available for the order amount, and the offer that was used instead.
  - A checkout submitted without the selected financing offer is reported only once the order was accepted, so a checkout submitted again after an error is not counted twice. The note and report about differing amounts show the amount reported by ComfinoPay in its own currency. Polish order note: the repayment period is shown in brackets, without a doubled full stop.
