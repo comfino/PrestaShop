@@ -40,6 +40,16 @@ function upgrade_module_3_6_0($module)
 {
     $config_manager = new \Comfino\ConfigManager($module);
 
+    // Defaults shipped by earlier versions; anything else in the payment text is the merchant's own label.
+    $old_default_payment_texts = [
+        'Pay with Comfino',
+        '(Raty | Kup Teraz, Zapłać Póżniej | Finansowanie dla Firm)',
+        '(Raty | Kup Teraz, Zapłać Później | Finansowanie dla Firm)',
+    ];
+    $current_payment_text = trim((string) $config_manager->getConfigurationValue('COMFINO_PAYMENT_TEXT'));
+    $has_own_payment_text = $current_payment_text !== '' && !in_array($current_payment_text, $old_default_payment_texts, true) &&
+        $current_payment_text !== 'Comfino' && $current_payment_text !== 'ComfinoPay';
+
     // Initialize configuration options added together with the frontend SDK integration.
     $config_manager->updateConfiguration(
         [
@@ -52,16 +62,17 @@ function upgrade_module_3_6_0($module)
             'COMFINO_REMOTE_FLAG_ATTRIBUTES' => '',
             /* Switch the checkout payment method label to the financial-product-types-based label by
                default, matching the WooCommerce plugin's default: custom text present but inactive, with
-               the two highest-priority financial product types selected for the SDK-rendered label. */
-            'COMFINO_PAYMENT_TEXT_ENABLED' => false,
+               the two highest-priority financial product types selected for the SDK-rendered label. A merchant's own
+               text keeps the label switched on. */
+            'COMFINO_PAYMENT_TEXT_ENABLED' => $has_own_payment_text,
             'COMFINO_CHECKOUT_PRODUCT_TYPES' => 'INSTALLMENTS_ZERO_PERCENT,PAY_LATER',
         ],
         false
     );
 
-    /* Only replace the payment text with the new WooCommerce-aligned default if the shop still has the old
-       pre-3.6.0 default value - a merchant's own custom text must never be overwritten by an upgrade. */
-    if ($config_manager->getConfigurationValue('COMFINO_PAYMENT_TEXT') === '(Raty | Kup Teraz, Zapłać Później | Finansowanie dla Firm)') {
+    /* Only replace the payment text with the new default if the shop still has one of the old pre-3.6.0
+       default values - a merchant's own custom text must never be overwritten by an upgrade. */
+    if (in_array($current_payment_text, $old_default_payment_texts, true)) {
         $config_manager->updateConfiguration(['COMFINO_PAYMENT_TEXT' => 'Comfino'], false);
     }
 

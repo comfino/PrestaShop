@@ -259,9 +259,9 @@ class OrdersList extends ObjectModel
         $query->select('1')
             ->from('order_history')
             ->where('`id_order` = ' . (int) $order_id)
-            ->where('`id_order_state` IN (' . implode(',', $order_state_ids) . ')')
-            ->limit(1);
+            ->where('`id_order_state` IN (' . implode(',', $order_state_ids) . ')');
 
+        // getValue() appends LIMIT 1 itself, so the query must not set one.
         return (bool) Db::getInstance()->getValue($query, false);
     }
 
@@ -285,9 +285,9 @@ class OrdersList extends ObjectModel
         $query->select('`id_order_state`')
             ->from('order_history')
             ->where('`id_order` = ' . (int) $order_id)
-            ->orderBy('`date_add` DESC, `id_order_history` DESC')
-            ->limit(1);
+            ->orderBy('`date_add` DESC, `id_order_history` DESC');
 
+        // getValue() appends LIMIT 1 itself, so the query must not set one.
         return (int) Db::getInstance()->getValue($query, false);
     }
 

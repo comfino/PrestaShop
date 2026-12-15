@@ -48,7 +48,7 @@ if (!defined('COMFINO_PS_17')) {
 }
 
 if (!defined('COMFINO_VERSION')) {
-    define('COMFINO_VERSION', '3.6.2');
+    define('COMFINO_VERSION', '3.6.3');
 }
 
 if (!defined('COMFINO_BUILD_TS')) {
@@ -69,7 +69,7 @@ class Comfino extends PaymentModule
     {
         $this->name = 'comfino';
         $this->tab = 'payments_gateways';
-        $this->version = '3.6.2';
+        $this->version = '3.6.3';
         $this->author = 'ComfinoPay';
         $this->module_key = '3d3e14c65281e816da083e34491d5a7f';
 
@@ -650,43 +650,30 @@ class Comfino extends PaymentModule
 
         $order_id = (int) $order->id;
 
-        /* PrestaShop updates orders.current_state before this hook runs, but adds the order_history row after it, so
-           the newest history row still holds the state the order is leaving. */
-        $previous_order_state_id = OrdersList::getLastHistoryState($order_id);
-        $state_transition = "$previous_order_state_id -> $new_order_state_id";
+        /* A failing guard read must never break the employee's status change; the cancel request is sent anyway
+           (a missed cancellation leaves the application open at ComfinoPay). */
+        try {
+            $guard_result = $this->checkCancellationGuards($order_id, $new_order_state_id, $canceled_order_state_id);
+        } catch (Exception $e) {
+            $guard_result = null;
 
-        if ($previous_order_state_id === $canceled_order_state_id) {
-            Comfino\ErrorLogger::logError(
-                'Order cancellation',
-                "Order #$order_id: cancel request not sent, the order was already cancelled ($state_transition)."
-            );
+            Comfino\ErrorLogger::logError('Order cancellation', "Order #$order_id: guard check failed: {$e->getMessage()}");
+        } catch (Throwable $e) {
+            $guard_result = null;
 
-            return;
+            Comfino\ErrorLogger::logError('Order cancellation', "Order #$order_id: guard check failed: {$e->getMessage()}");
         }
 
-        if (Comfino\StatusApplicationContext::isActive()) {
-            Comfino\ErrorLogger::logError(
-                'Order cancellation',
-                "Order #$order_id: cancel request not sent, the state comes from a ComfinoPay notification " .
-                "($state_transition)."
-            );
+        if (is_array($guard_result)) {
+            if ($guard_result[0] !== '') {
+                Comfino\ErrorLogger::logError('Order cancellation', $guard_result[0]);
 
-            return;
-        }
+                return;
+            }
 
-        $terminal_order_state_ids = array_map(
-            static function ($status_code) { return (int) Configuration::get($status_code); },
-            OrdersList::TERMINAL_STATUSES
-        );
-
-        if (OrdersList::hasStateInHistory($order_id, $terminal_order_state_ids)) {
-            Comfino\ErrorLogger::logError(
-                'Order cancellation',
-                "Order #$order_id: cancel request not sent, ComfinoPay has already closed the application " .
-                "($state_transition)."
-            );
-
-            return;
+            $state_transition = $guard_result[1];
+        } else {
+            $state_transition = "? -> $new_order_state_id";
         }
 
         /* A slow or failing API must never break the employee's status change - Api::cancelOrder() reports its own
@@ -697,6 +684,10 @@ class Comfino extends PaymentModule
 
             $cancel_sent = Comfino\Api::cancelOrder($order_id);
         } catch (Exception $e) {
+            $cancel_sent = false;
+
+            Comfino\ErrorLogger::logError('Order cancellation', "Order #$order_id: {$e->getMessage()}");
+        } catch (Throwable $e) {
             $cancel_sent = false;
 
             Comfino\ErrorLogger::logError('Order cancellation', "Order #$order_id: {$e->getMessage()}");
@@ -795,6 +786,53 @@ class Comfino extends PaymentModule
     {
         $this->context->controller->addJS(_MODULE_DIR_ . $this->name . '/views/js/tree.min.js');
         $this->context->controller->addJS(_MODULE_DIR_ . $this->name . '/views/js/payment-settings.js');
+    }
+
+    /**
+     * Decides whether a cancel request may be sent.
+     *
+     * @param int $order_id
+     * @param int $new_order_state_id
+     * @param int $canceled_order_state_id
+     *
+     * @return array [skip reason ('' when the request may be sent), state transition description]
+     */
+    private function checkCancellationGuards($order_id, $new_order_state_id, $canceled_order_state_id)
+    {
+        /* PrestaShop updates orders.current_state before this hook runs, but adds the order_history row after it, so
+           the newest history row still holds the state the order is leaving. */
+        $previous_order_state_id = OrdersList::getLastHistoryState($order_id);
+        $state_transition = "$previous_order_state_id -> $new_order_state_id";
+
+        if ($previous_order_state_id === $canceled_order_state_id) {
+            return [
+                "Order #$order_id: cancel request not sent, the order was already cancelled ($state_transition).",
+                $state_transition,
+            ];
+        }
+
+        if (Comfino\StatusApplicationContext::isActive()) {
+            return [
+                "Order #$order_id: cancel request not sent, the state comes from a ComfinoPay notification " .
+                "($state_transition).",
+                $state_transition,
+            ];
+        }
+
+        $terminal_order_state_ids = array_map(
+            static function ($status_code) { return (int) Configuration::get($status_code); },
+            OrdersList::TERMINAL_STATUSES
+        );
+
+        if (OrdersList::hasStateInHistory($order_id, $terminal_order_state_ids)) {
+            return [
+                "Order #$order_id: cancel request not sent, ComfinoPay has already closed the application " .
+                "($state_transition).",
+                $state_transition,
+            ];
+        }
+
+        return ['', $state_transition];
     }
 
     /**

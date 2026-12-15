@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.6.3](https://github.com/comfino/PrestaShop/tree/3.6.3) (2026-12-15)
+
+**Maintenance release of the legacy 3.x line.**
+
+### Fixed
+- A repeated payment status from ComfinoPay no longer changes the order a second time or sends the customer the same e-mail again.
+- Canceling an order in the back office no longer asks ComfinoPay to cancel an application it has already closed, and always completes, also with debug mode on.
+- Updating from version 2.x or 3.x keeps your own payment method name at checkout.
+
 ## [3.6.2](https://github.com/comfino/PrestaShop/tree/3.6.2) (2026-12-07)
 
 **Maintenance release of the legacy 3.x line.** The 3.6.x line receives only critical fixes; shops able to run PHP
