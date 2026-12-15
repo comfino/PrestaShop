@@ -52,7 +52,7 @@ if (!defined('COMFINO_VERSION')) {
 }
 
 if (!defined('COMFINO_BUILD_TS')) {
-    define('COMFINO_BUILD_TS', 1793203046);
+    define('COMFINO_BUILD_TS', 1797326234);
 }
 
 class Comfino extends PaymentModule
